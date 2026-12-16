@@ -18,6 +18,7 @@ The app is not scaffolded yet. After scaffolding (Next.js + TypeScript, deployed
 - Each ticket has a time limit. Past the limit, stop and report; do not silently keep going.
 - After every ticket, ask: "Can I demo right now?" If not, fix that first.
 - Add one row to `docs/nexus-log.md` per work session (submission requirement).
+- Always print plans and results in the chat. Never put them only in the sidebar or a file.
 
 ## Session limit
 
