@@ -1,6 +1,6 @@
 # Half Heard
 
-A web page where a new English teacher records one instruction and hears it back in their own voice, with the words a beginner would not know replaced by invented words. Fireworks Ultra-fast Buildathon, Indie track.
+A web page where a new English teacher records one instruction and hears it back in their own voice, with the words a beginner would not know muffled. Fireworks Ultra-fast Buildathon, Indie track.
 
 **BRIEF.md is the source of truth.** If code and BRIEF.md disagree, stop and ask.
 
@@ -29,11 +29,11 @@ The app is not scaffolded yet. After scaffolding (Next.js + TypeScript, deployed
 ## Rules that are easy to break
 
 - **Never commit API keys.** Keys live only in Vercel environment variables. Keep `.env` files in `.gitignore`; never read them into code that ships.
-- **Open-weight models only** (event rule). Text models via Fireworks, transcription via Groq whisper, voice via ElevenLabs.
-- **Never log recordings or transcripts.** Audio exists in server memory for one request only.
-- **Deletion promises must be true.** Cloned voices are deleted at session end or within 30 minutes, plus a daily cleanup job. Never write copy that promises faster deletion than the code does.
+- **Open-weight models only** (event rule). Text models via Fireworks, transcription via Groq whisper. No ElevenLabs; the voice is the user's own recording, muffled in the browser (Web Audio, 350 Hz low-pass — see BRIEF.md).
+- **Never log recordings or transcripts.** Audio exists in server memory for one request only and goes to Groq only for transcription. It is never stored, written to disk, or logged.
+- **Privacy promises must be true.** Never write copy that promises more than the code does about what happens to recordings.
 - **Say "simulates" or "may hear"** on the page and in the README. Never "exactly what they hear".
 - **The model suggests, the word list decides.** Never show a Fix it result as clear if the code check failed.
-- **Limits:** 15-second recordings, 2 live sessions per browser, 8 voices at most, saved examples only below 10,000 credits.
+- **Limits:** 15-second recordings, 2 live sessions per browser, simple per-visitor limits on Groq and Fireworks calls.
 - **Cut order if time runs short:** dog mode, then the share clip, then the Intermediate button.
 - Feature freeze: Saturday 19 Dec 2026, 6 PM IST. No new features after that, only fixes.

@@ -23,4 +23,4 @@ All test cases in BRIEF.md pass, and the three saved-example sentences produce t
 
 ## Out of scope
 
-Invented words, audio, Fix it, multi-word expressions ("hand in" is a known gap; say so in Limits).
+Audio, muffling, Fix it, multi-word expressions ("hand in" is a known gap; say so in Limits).

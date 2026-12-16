@@ -1,4 +1,4 @@
-# 10 — Package
+# 09 — Package
 
 Status: todo
 Time limit: Sunday (19–20 Dec). Submit by 10 AM IST Monday 21 Dec.
@@ -12,7 +12,7 @@ Every item under "Submission needs" in BRIEF.md is ready, and the submission is 
 
 ## Checklist (test by hand)
 
-- [ ] Public GitHub repository, started during 14–20 December, clean of keys
+- [ ] Public GitHub repository, started during 14–20 December, clean of keys and recordings
 - [ ] README: project title + one-line description, user, problem, approach, key features
 - [ ] README: how-it-works / architecture diagram, getting-started steps, tech stack
 - [ ] README: CEFR-J credit and the Nexus log summary; limits stated openly ("simulates", never "exactly what they hear")

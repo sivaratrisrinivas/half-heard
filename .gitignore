@@ -13,3 +13,6 @@ out/
 # local files
 .DS_Store
 *.log
+
+# voice test (ticket 00): recordings, generated clips, voice IDs, scores, keys — never commit
+.voice-test/
