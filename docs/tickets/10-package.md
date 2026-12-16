@@ -1,0 +1,29 @@
+# 10 — Package
+
+Status: todo
+Time limit: Sunday (19–20 Dec). Submit by 10 AM IST Monday 21 Dec.
+Depends on: all previous tickets done, feature freeze passed
+
+README, write-up, video, usage proof. Every submission item ready.
+
+## Done when
+
+Every item under "Submission needs" in BRIEF.md is ready, and the submission is sent.
+
+## Checklist (test by hand)
+
+- [ ] Public GitHub repository, started during 14–20 December, clean of keys
+- [ ] README: project title + one-line description, user, problem, approach, key features
+- [ ] README: how-it-works / architecture diagram, getting-started steps, tech stack
+- [ ] README: CEFR-J credit and the Nexus log summary; limits stated openly ("simulates", never "exactly what they hear")
+- [ ] Demo video: the app working with a real input, recorded with time to spare for a second take
+- [ ] Demo video: how Nexus was used, and the line "My favorite feature about Fireworks Nexus is..." with a real example from this build
+- [ ] Track (Indie), coding agent, and Nexus model option recorded
+- [ ] Redacted Nexus dashboard screenshot, sent privately
+- [ ] Note on limits and on which AI tools helped
+- [ ] `docs/nexus-log.md` complete: one row per session, real examples
+- [ ] Submission sent early; then leave the code alone
+
+## Out of scope
+
+New features, refactors, anything after the freeze except fixes.
