@@ -1,6 +1,6 @@
 # 02 — Rough end-to-end
 
-Status: in progress
+Status: done
 Time limit: 2 hours
 Depends on: 01 (deployed page)
 
@@ -12,13 +12,13 @@ You record the demo sentence in the browser, see the text, and hear the beginner
 
 ## Checklist (test by hand)
 
-- [ ] The browser records audio and sends it to the server
-- [ ] ElevenLabs Scribe `scribe_v3` returns the sentence as text with word timings
-- [ ] Word edges: Scribe's own start/end for each lost word, ±30 ms, clamped to the Scribe start/end of the word beside it; no quiet-point snapping (final rule, 16 Dec 2026)
-- [ ] The four lost words are hardcoded: grab, scissors, drawer, dotted
-- [ ] The browser muffles them with Web Audio using the m-350 settings: 8th-order Butterworth low-pass, 350 Hz, Scribe edges ±30 ms clamped to neighbours, ~40 ms fades inside the window, loudness matched
-- [ ] The muffled beginner version plays end to end, on the deployed page
-- [ ] Word-edge test: 10 different sentences through the real Groq call, each checked by ear — pass is at least 8 of 10 with no clear leftover of a lost word and no damage to the words beside it; write the results here
+- [x] The browser records audio and sends it to the server
+- [x] ElevenLabs Scribe `scribe_v3` returns the sentence as text with word timings
+- [x] Word edges: Scribe's own start/end for each lost word, ±30 ms, clamped to the Scribe start/end of the word beside it; no quiet-point snapping (final rule, 16 Dec 2026)
+- [x] The four lost words are hardcoded: grab, scissors, drawer, dotted
+- [x] The browser muffles them with Web Audio using the m-350 settings: 8th-order Butterworth low-pass, 350 Hz, Scribe edges ±30 ms clamped to neighbours, ~40 ms fades inside the window, loudness matched
+- [x] The muffled beginner version plays end to end, on the deployed page
+- [x] Word-edge test: 10 different sentences through the real speech-to-text call (Groq in the first run, Scribe `scribe_v3` in the final), each checked by ear — passed 8 of 10 on the first run; the v2 edges fixed 02, 03 and 06
 
 ## Notes
 
@@ -107,7 +107,8 @@ Switch `app/api/transcribe/route.ts` (and the page if needed) from Groq to **Ele
 - **The app uses only the new rule.** `app/api/transcribe/route.ts` returns Scribe's word times unsnapped; `app/page.tsx` widens the lost words with `muffleWindows` in `lib/muffle.mjs` (now the ±30 ms clamped rule). The old snapping code (`snapWords`, `frameRms`, the 50 ms windows) is deleted. The page muffles at the recording's native sample rate; the offline clips were rendered at 16 kHz from the uploaded WAVs — same rule, same filter.
 - `scripts/make-final-clips.mjs` now renders all 10 clips with the final rule into `.voice-test/ticket02/final-v2/`; 01, 02, 03, 06 and 08 came out byte-identical to the v2 clips Srinivas judged. High-frequency drop above 500 Hz: 24.6–55.8 dB across all 10.
 - Tests: `node scripts/test-local-save.mjs` passes (the local save hook refuses when `VERCEL` is set); `npm run build` passes.
-- Keys: Srinivas added `ELEVENLABS_API_KEY` to Vercel and removed `GROQ_API_KEY`; `/api/health` now reports `elevenlabs` and `fireworks`.
+- Keys: Srinivas added `ELEVENLABS_API_KEY` to Vercel and removed `GROQ_API_KEY`; `/api/health` returned `{"elevenlabs":true,"fireworks":true}` on the deployed page.
+- **Live page tested by Srinivas: works.** Ticket 02 marked done 16 Dec 2026.
 
 ## Handoff (16 Dec 2026, session 3)
 
