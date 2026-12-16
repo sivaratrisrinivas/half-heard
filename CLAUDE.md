@@ -19,6 +19,13 @@ The app is not scaffolded yet. After scaffolding (Next.js + TypeScript, deployed
 - After every ticket, ask: "Can I demo right now?" If not, fix that first.
 - Add one row to `docs/nexus-log.md` per work session (submission requirement).
 
+## Session limit
+
+- Start a new session before context reaches 150k tokens. One ticket per session is the default.
+- From about 130k, don't start new work. Finish or safely stop the current piece, then write a "Handoff" section in the current ticket: what is done, what is left, what failed, decisions made, and the exact next step. Commit it, then tell the user to start a new session.
+- If you can't see the token count, remind the user to run `/context` after each big piece of work.
+- At the start of a session, read CLAUDE.md, BRIEF.md, the current ticket and its Handoff section.
+
 ## Rules that are easy to break
 
 - **Never commit API keys.** Keys live only in Vercel environment variables. Keep `.env` files in `.gitignore`; never read them into code that ships.
