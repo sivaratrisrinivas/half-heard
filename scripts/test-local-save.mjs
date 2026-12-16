@@ -12,7 +12,7 @@ const blocked = saveLocally({
   dir,
   name: "blocked",
   wav: new Uint8Array([1, 2, 3]),
-  groqJson: { text: "should not be written" },
+  speechJson: { text: "should not be written" },
 });
 const existsAfterBlocked = fs.existsSync(abs);
 console.log("With VERCEL=1 and LOCAL_SAVE_DIR set:", blocked, "| dir exists:", existsAfterBlocked);
@@ -22,7 +22,7 @@ const allowed = saveLocally({
   dir,
   name: "allowed",
   wav: new Uint8Array([1, 2, 3]),
-  groqJson: { text: "written locally" },
+  speechJson: { text: "written locally" },
 });
 const existsAfterAllowed = fs.existsSync(path.join(abs, "allowed.wav"));
 console.log("Without VERCEL, with LOCAL_SAVE_DIR set:", allowed, "| file exists:", existsAfterAllowed);

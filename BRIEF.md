@@ -9,7 +9,7 @@ Work happens one ticket at a time, from `docs/tickets/`. Decisions below were ag
 
 | | |
 |---|---|
-| Event | Fireworks Ultra-fast Buildathon, Indie track, open-weight models only |
+| Event | Fireworks Ultra-fast Buildathon, Indie track. Open-weight models apply to the coding agent (via Nexus) and to Fix it, not to speech to text — Srinivas is checking this with the organisers (16 Dec 2026), so the speech-to-text code stays in one file that is easy to swap |
 | Deadline | Monday 21 Dec 2026, 1:29 PM IST (07:59 UTC). Target: submit by 10 AM IST |
 | Feature freeze | Saturday 19 Dec, 6 PM IST |
 | Builder | One person, full time, using Claude Code through Fireworks Nexus |
@@ -53,7 +53,7 @@ This is the whole product. Anything that does not serve it is out of scope.
 ### Flow
 
 ```
-record -> speech to text and word timings (Groq) -> snap word edges to quiet points
+record -> speech to text and word timings (ElevenLabs Scribe v3) -> widen each lost word's Scribe edges by 30 ms, clamped to its neighbours
        -> look up each word's level -> choose lost words
        -> muffle the lost words in the browser (Web Audio, 350 Hz low-pass)
        -> blur lost words in time with the audio -> play
@@ -63,7 +63,7 @@ record -> speech to text and word timings (Groq) -> snap word edges to quiet poi
 
 | Job | Use | Notes |
 |---|---|---|
-| Speech to text and word timings | Groq `whisper-large-v3-turbo` | Open-weight whisper, fast, free tier. Word timings come from the same call. Fireworks no longer serves a transcription endpoint (its docs page is gone), so we do not depend on it |
+| Speech to text and word timings | ElevenLabs Scribe `scribe_v3` | Word timestamps come from the same call (`timestamps_granularity: word`). Chosen by the ticket 02 test on 16 Dec 2026: 9/10 sentences exactly right, vs Groq turbo 5/10 and Deepgram 5/10. Costs 330 ElevenLabs credits per minute. The call lives in one file, `app/api/transcribe/route.ts`, so the service is easy to swap. Fallback if the organisers read the rules differently: Groq `whisper-large-v3-turbo` |
 | Fix it | Fireworks `auto` (open models only) | Platform API at `https://api.fireworks.ai/inference/v1`. Day-one check (16 Dec 2026): `deepseek-v4p1-flash-1214` returns 403 on the Nexus plan, so the app uses `auto`. `auto` answered with model `deepseek-v4p1-flash-1214-ultrafast`; log which model answers. Backup model: `glm-5p3-flash` |
 | Word levels | CEFR-J Vocabulary Profile 1.5 | https://github.com/openlanguageprofiles/olp-en-cefrj |
 | Voice | none | The user's own recording, muffled in the browser with Web Audio. No ElevenLabs, no voice cloning |
@@ -91,10 +91,10 @@ Checked results, to use as test cases (these sentences are code test cases, not 
 ### Voice: muffle the real recording (decided in ticket 00)
 
 - Keep the user's real recording. Muffle only the lost words, with the settings that passed the ticket 00 test (`m-350`): a steep low-pass filter, 8th-order Butterworth, 350 Hz cutoff.
-- Word edges come from Groq's word timings, snapped to quiet points: move each edge to the quietest 10 ms frame within about ±120 ms of the model's boundary.
-- Muffle from about 50 ms before the word to about 50 ms after, never covering the words next to it; fade in and out over about 40 ms; match loudness so the muffled words don't sound like gaps.
+- Final edge rule (decided by the ticket 02 ear test, 16 Dec 2026): start from Scribe's own start and end for each lost word, add 30 ms on each side, and never go past the Scribe start or end of the word beside it. No quiet-point snapping. The v2 edges beat the earlier snapped edges on sentences 02, 03 and 06 and tied on 01 and 08.
+- Fade in and out over about 40 ms inside that window (shorter if the window is shorter); match loudness so the muffled words don't sound like gaps.
 - Do the muffling in the browser with Web Audio if it works well, so changing level is instant.
-- The recording goes to our server and to Groq only for transcription. We do not store it.
+- The recording goes to our server and to ElevenLabs (Scribe) only for transcription. We do not store it.
 - What the test showed: at 350 Hz a listener missed scissors, drawer and dotted, but still heard the short word "grab". Say "may hear" on the page.
 
 ### Playback rules
@@ -115,9 +115,9 @@ The model suggests and the word list decides. Never show a fix as "clear" if the
 
 ### Safety and cost
 
-- The recording goes to our server and to Groq only for transcription. Audio lives in server memory for one request only. Never written to disk, never logged, no database. Transcripts are never logged.
+- The recording goes to our server and to ElevenLabs (Scribe) only for transcription. Audio lives in server memory for one request only. Never written to disk by us, never logged, no database. Transcripts are never logged. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026) — so the privacy note must say only "recordings go to ElevenLabs to be turned into text", nothing more.
 - Session state: the live-session count lives in localStorage (two live sessions per browser).
-- Simple per-visitor limits on Groq and Fireworks calls (transcriptions and Fix-it requests).
+- Simple per-visitor limits on ElevenLabs and Fireworks calls (transcriptions and Fix-it requests).
 - Recording caps at 15 seconds, with a gentle "keep it to one instruction" note.
 - Saved examples: three sentences, pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples. Every fixed version passes the same word-level check or shows a hint.
   1. "Could you grab the scissors from the drawer and cut along the dotted line?"
@@ -142,7 +142,7 @@ Tickets live in `docs/tickets/`, one file each. Build one at a time, in order. E
 |---|---|---|---|
 | 0 | **00 Voice test** | Done: method chosen — muffle the real recording (`m-350`) | done |
 | 1 | **01 Live skeleton** | Empty page deployed, keys on the server, one saved example plays; public link works on a phone | 2 h |
-| 2 | **02 Rough end-to-end** | You record the demo sentence and hear the muffled beginner version; word edges with Groq tested on 10 sentences, at least 8 of 10 clean | 2 h |
+| 2 | **02 Rough end-to-end** | You record the demo sentence and hear the muffled beginner version; word edges tested on 10 sentences, at least 8 of 10 clean | 2 h |
 | 3 | **03 Word levels** | Text in, lost words out, for all three levels; all test cases above pass | 2 h |
 | 4 | **04 Hear it** | A stranger records a sentence and hears the muffled beginner version; the recording is not stored | 6 h |
 | 5 | **05 Levels and blur** | Three level buttons, blur in time with the audio; switching levels never replays stale audio | 2 h |

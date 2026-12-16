@@ -13,9 +13,9 @@ The whole demo path runs 10 times in a row, with every failure written down.
 ## Checklist (test by hand)
 
 - [ ] Loading states and error messages on every waiting step
-- [ ] Simple per-visitor limits on Groq and Fireworks calls are enforced, with a polite message when hit
+- [ ] Simple per-visitor limits on ElevenLabs and Fireworks calls are enforced, with a polite message when hit
 - [ ] Two live sessions per browser (count in localStorage), then a polite message
-- [ ] The privacy note states exactly what happens to the recording: it goes to our server and to Groq only for transcription, is held in memory for one request only, and is never stored — never promise more than the code does
+- [ ] The privacy note states exactly what happens to the recording: it goes to our server and to ElevenLabs to be turned into text, is held in memory for one request only, and is never stored by us — never promise more than the code does. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026), so the note must not promise deletion times or "never stored" on their side
 - [ ] Saved examples: the three sentences in BRIEF.md, pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples
 - [ ] Saved examples are the backup if live calls fail during judging
 - [ ] Every saved-example fixed version passes the word-level check or shows a hint
@@ -25,7 +25,7 @@ The whole demo path runs 10 times in a row, with every failure written down.
 
 ## Notes
 
-- One full session uses 2 transcriptions, so 100 a day is only about 50 sessions. Before launch, choose between a paid Groq plan and a second speech-to-text option. When the limit is reached, show the saved examples with a friendly message.
+- ElevenLabs credit check (16 Dec 2026, Starter plan): 40,000 credits a month, 10,257 used, so about 90 minutes of Scribe left this month at 330 credits a minute; resets 9 Jan 2027. A full demo session uses 2 transcriptions of ~15 s, about 165 credits, so ~360 sessions a month at this rate. Before launch: check the balance on the ElevenLabs dashboard (`/v1/user/subscription`), and when credits run out show the saved examples with a friendly message. Training use of uploaded content can be opted out in the account's "Data use" menu — decide whether to say anything about that on the page.
 
 ## Out of scope
 

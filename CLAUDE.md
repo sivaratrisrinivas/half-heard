@@ -30,11 +30,11 @@ The app is not scaffolded yet. After scaffolding (Next.js + TypeScript, deployed
 ## Rules that are easy to break
 
 - **Never commit API keys.** Keys live only in Vercel environment variables. Keep `.env` files in `.gitignore`; never read them into code that ships.
-- **Open-weight models only** (event rule). Text models via Fireworks, transcription via Groq whisper. No ElevenLabs; the voice is the user's own recording, muffled in the browser (Web Audio, 350 Hz low-pass — see BRIEF.md).
-- **Never log recordings or transcripts.** Audio exists in server memory for one request only and goes to Groq only for transcription. It is never stored, written to disk, or logged.
+- **Open-weight models apply to the coding agent (via Nexus) and Fix it** (Fireworks). Speech to text is ElevenLabs Scribe `scribe_v3` — the open-weight reading is being checked with the organisers (16 Dec 2026). Keep the speech-to-text call in one file, `app/api/transcribe/route.ts`, so it is easy to swap. The voice is the user's own recording, muffled in the browser (Web Audio, 350 Hz low-pass — see BRIEF.md). No voice cloning.
+- **Never log recordings or transcripts.** Audio exists in server memory for one request only and is sent to ElevenLabs (Scribe) only for transcription. It is never stored, written to disk, or logged by us.
 - **Privacy promises must be true.** Never write copy that promises more than the code does about what happens to recordings.
 - **Say "simulates" or "may hear"** on the page and in the README. Never "exactly what they hear".
 - **The model suggests, the word list decides.** Never show a Fix it result as clear if the code check failed.
-- **Limits:** 15-second recordings, 2 live sessions per browser, simple per-visitor limits on Groq and Fireworks calls.
+- **Limits:** 15-second recordings, 2 live sessions per browser, simple per-visitor limits on ElevenLabs and Fireworks calls.
 - **Cut order if time runs short:** dog mode, then the share clip, then the Intermediate button.
 - Feature freeze: Saturday 19 Dec 2026, 6 PM IST. No new features after that, only fixes.

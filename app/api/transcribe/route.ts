@@ -1,5 +1,8 @@
+// Speech to text: ElevenLabs Scribe `scribe_v3`, with word timestamps.
+// This is the ONLY file that talks to the speech service, so it stays easy to
+// swap: the open-weight reading is being checked with the organisers
+// (16 Dec 2026). Groq `whisper-large-v3-turbo` is the fallback.
 import { parseWav } from "../../../lib/wav.mjs";
-import { frameRms, snapWords } from "../../../lib/muffle.mjs";
 import { saveLocally } from "../../../lib/local-save.mjs";
 
 export const runtime = "nodejs";
@@ -8,7 +11,12 @@ export const dynamic = "force-dynamic";
 const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SECONDS = 15;
 
-type GroqWord = { word: string; start: number; end: number };
+type ScribeWord = {
+  text?: string;
+  type?: string;
+  start?: number | null;
+  end?: number | null;
+};
 
 export async function POST(req: Request) {
   const body = await req.arrayBuffer();
@@ -37,42 +45,47 @@ export async function POST(req: Request) {
     return Response.json({ error: "Recording is over 15 seconds" }, { status: 400 });
   }
 
-  const key = process.env.GROQ_API_KEY;
+  const key = process.env.ELEVENLABS_API_KEY;
   if (!key) {
     return Response.json({ error: "Transcription is not configured" }, { status: 500 });
   }
 
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "audio/wav" }), "recording.wav");
-  form.append("model", "whisper-large-v3-turbo");
-  form.append("response_format", "verbose_json");
-  form.append("timestamp_granularities[]", "word");
-  form.append("language", "en");
+  form.append("model_id", "scribe_v3");
+  form.append("language_code", "en");
+  form.append("timestamps_granularity", "word");
 
-  const groqRes = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+  const scribeRes = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}` },
+    headers: { "xi-api-key": key },
     body: form,
   });
 
-  if (!groqRes.ok) {
+  if (!scribeRes.ok) {
     return Response.json(
-      { error: `Transcription service error (${groqRes.status})` },
+      { error: `Transcription service error (${scribeRes.status})` },
       { status: 502 },
     );
   }
 
-  const groqJson = await groqRes.json();
-  const rawWords: GroqWord[] = Array.isArray(groqJson.words)
-    ? groqJson.words.map((w: GroqWord) => ({
-        word: String(w.word ?? ""),
-        start: Number(w.start),
-        end: Number(w.end),
-      }))
-    : [];
+  const scribeJson = await scribeRes.json();
+  const rawWords: { word: string; start: number; end: number }[] = (
+    Array.isArray(scribeJson.words) ? scribeJson.words : []
+  )
+    .filter(
+      (w: ScribeWord) =>
+        w.type === "word" && w.start != null && w.end != null && w.text != null,
+    )
+    .map((w: ScribeWord) => ({
+      word: String(w.text ?? ""),
+      start: Number(w.start),
+      end: Number(w.end),
+    }));
 
-  const frames = frameRms(wav.samples, wav.sampleRate, 0.01);
-  const words = snapWords(rawWords, frames, 0.01, wav.duration);
+  // Scribe's own word times, unsnapped; the browser widens lost words by
+  // 30 ms each side, clamped to the neighbouring words (lib/muffle.mjs).
+  const words = rawWords;
 
   const name = req.headers.get("x-recording-name") ?? "recording";
   saveLocally({
@@ -80,11 +93,11 @@ export async function POST(req: Request) {
     dir: process.env.LOCAL_SAVE_DIR,
     name,
     wav: bytes,
-    groqJson,
+    speechJson: scribeJson,
   });
 
   return Response.json({
-    text: String(groqJson.text ?? "").trim(),
+    text: String(scribeJson.text ?? "").trim(),
     words,
     duration: wav.duration,
   });

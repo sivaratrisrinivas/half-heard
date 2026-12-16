@@ -13,16 +13,36 @@ You record the demo sentence in the browser, see the text, and hear the beginner
 ## Checklist (test by hand)
 
 - [ ] The browser records audio and sends it to the server
-- [ ] Groq `whisper-large-v3-turbo` returns the sentence as text with word timings
-- [ ] Word edges are snapped to quiet points (quietest ~10 ms frame within about ±120 ms of the model boundary)
+- [ ] ElevenLabs Scribe `scribe_v3` returns the sentence as text with word timings
+- [ ] Word edges: Scribe's own start/end for each lost word, ±30 ms, clamped to the Scribe start/end of the word beside it; no quiet-point snapping (final rule, 16 Dec 2026)
 - [ ] The four lost words are hardcoded: grab, scissors, drawer, dotted
-- [ ] The browser muffles them with Web Audio using the m-350 settings: 8th-order Butterworth low-pass, 350 Hz, ~50 ms windows clamped so neighbours are not covered, ~40 ms fades, loudness matched
+- [ ] The browser muffles them with Web Audio using the m-350 settings: 8th-order Butterworth low-pass, 350 Hz, Scribe edges ±30 ms clamped to neighbours, ~40 ms fades inside the window, loudness matched
 - [ ] The muffled beginner version plays end to end, on the deployed page
 - [ ] Word-edge test: 10 different sentences through the real Groq call, each checked by ear — pass is at least 8 of 10 with no clear leftover of a lost word and no damage to the words beside it; write the results here
 
 ## Notes
 
-- Groq returned `x-ratelimit-limit-requests: 100` with a reset of `14m24s`. That looks like 100 requests a day, refilled one at a time. Confirm it on the Groq limits page.
+- Transcription switched to **ElevenLabs Scribe `scribe_v3`** on 16 Dec 2026, by the 10-recording test (Scribe 9/10, Groq turbo 5/10, Deepgram 5/10). The open-weight reading is being checked with the organisers, so the speech-to-text call lives only in `app/api/transcribe/route.ts` — one file, easy to swap back to Groq.
+- Final clips for the ear test: `.voice-test/ticket02/final/01.mp3` … `10.mp3`, made offline from the saved recordings with the saved Scribe results, the same quiet-point snapping and the approved 350 Hz filter. Sentence 08 uses Scribe's timings with the text corrected by hand ("swab sweat" read as "swap", "seeds" as "seats").
+
+## Ear test (16 Dec 2026)
+
+Passed the bar: **8 of 10 ok**. Not ok: **02** and **03** (damage to nearby words) and **06** (a leftover).
+
+- **02 — "the" after "Skim" is muffled.** The old window for Skim is 1.33–1.89; Scribe puts "the" at 1.78–1.88, so 100 ms of the 100 ms word is inside the muffle. Cause: snapping moved Skim's end outward (1.72 → 1.84) and the window then ran to 1.89. No other 02 neighbour overlaps.
+- **03 — no neighbour's Scribe span overlaps a window, but the windows sit on the neighbours' edges and cut into the lost words.** "Swap" window 1.12–1.62 vs Scribe 1.06–1.68 (60 ms cut at each end); "worksheets" 1.89–2.71 vs 2.02–2.78 (70 ms of the word's end left unmuffled); "neighbor" 3.24–3.92 starts at Scribe's raw end of "your" (3.24) and ends 80 ms before Scribe's raw start of "and" (4.00), right where snapping put "and" (3.92) — the fade touches "and"; "underline" 4.27–4.89 starts at snapped "and" end 4.27 (raw end 4.22). Most likely damage: the fades at "your" and "and".
+- **06 — leftover at both edges of "experiment".** Old window 2.43–3.18 vs Scribe 2.40–3.22: the first 30 ms and last 40 ms of the word were not muffled (snapping pulled both edges inward). "analyze" 1.55–2.22 vs 1.60–2.18 is fine; "the" (2.24–2.38) sits untouched between the two windows.
+
+### v2 edges (saved results only, no new requests)
+
+Second version: Scribe's own start/end for each lost word, ±30 ms, clamped to the Scribe start/end of the words beside it, no quiet-point snapping. Fades stay inside the window. Clips in `.voice-test/ticket02/final-v2/` (01, 02, 03, 06, 08), same loudness as `final/`. Old clips kept. `scripts/make-final-clips.mjs v2` rebuilds them; `muffleWindowsRaw` in `lib/muffle.mjs` is the new rule.
+
+- 02: Skim 1.25–1.75 (was 1.33–1.89) — "the" 1.78–1.88 now bit-identical to the original.
+- 03: Swap 1.03–1.71, worksheets 1.99–2.81, neighbor 3.27–3.81, underline 4.29–4.93 — full words covered; "your" ends 3.24 and "and" runs 4.00–4.22, clear of the windows.
+- 06: analyze 1.57–2.21, experiment 2.38–3.25 — the missed 30 ms and 40 ms edges are now muffled; "the" (2.24–2.38) still untouched (experiment's window starts exactly at "the"'s Scribe end, 2.38, as the clamp allows).
+- 01 and 08 also rebuilt to check nothing got worse; high-frequency drop above 500 Hz is 24.6–46.1 dB across the five.
+- Waiting for Srinivas to compare `final/` and `final-v2/` by ear.
+- History: Groq returned `x-ratelimit-limit-requests: 100` with a reset of `14m24s`. That looked like 100 requests a day, refilled one at a time. No longer used.
 - Save each transcription from the 10-sentence test to a Git-ignored file (for example under `.voice-test/`), so we don't use up requests by repeating them.
 
 ## Out of scope
@@ -80,3 +100,17 @@ Tried: a snapped edge may only move outward to a quiet frame, never inward past 
 ### Exact next step
 
 Switch `app/api/transcribe/route.ts` (and the page if needed) from Groq to **ElevenLabs Scribe `scribe_v3`** with word timestamps, then make 10 final muffled clips from the saved recordings (or fresh takes) for Srinivas to judge by ear; pass is 8 of 10 ok with no clear leftover and no damage beside the word.
+
+## Final result (16 Dec 2026)
+
+- **Ear test, v2 edges: passed and chosen.** Srinivas compared `final/` and `final-v2/`: 02, 03 and 06 are better, 01 and 08 are the same. The v2 rule won: Scribe's own start/end for each lost word, ±30 ms, clamped to the Scribe start/end of the word beside it; no quiet-point snapping; 40 ms fades inside the window; loudness matched; m-350 filter unchanged.
+- **The app uses only the new rule.** `app/api/transcribe/route.ts` returns Scribe's word times unsnapped; `app/page.tsx` widens the lost words with `muffleWindows` in `lib/muffle.mjs` (now the ±30 ms clamped rule). The old snapping code (`snapWords`, `frameRms`, the 50 ms windows) is deleted. The page muffles at the recording's native sample rate; the offline clips were rendered at 16 kHz from the uploaded WAVs — same rule, same filter.
+- `scripts/make-final-clips.mjs` now renders all 10 clips with the final rule into `.voice-test/ticket02/final-v2/`; 01, 02, 03, 06 and 08 came out byte-identical to the v2 clips Srinivas judged. High-frequency drop above 500 Hz: 24.6–55.8 dB across all 10.
+- Tests: `node scripts/test-local-save.mjs` passes (the local save hook refuses when `VERCEL` is set); `npm run build` passes.
+- Keys: Srinivas added `ELEVENLABS_API_KEY` to Vercel and removed `GROQ_API_KEY`; `/api/health` now reports `elevenlabs` and `fireworks`.
+
+## Handoff (16 Dec 2026, session 3)
+
+- **Done:** Scribe `scribe_v3` is live in the code as the only speech-to-text service (one file, easy to swap); final edge rule in BRIEF.md, `lib/muffle.mjs`, the route and the page; old snapping deleted; final clips in `.voice-test/ticket02/final-v2/`; ear test recorded; build and local-save test pass.
+- **Left:** Srinivas tests the live page at https://half-heard.vercel.app — record the demo sentence, see the text, hear the four lost words (grab, scissors, drawer, dotted) muffled with no damage to neighbours. Ticket stays **in progress** until then.
+- **Next step:** if the live page is good, tick the remaining checklist boxes in ticket 02, set `Status: done`, and start ticket 03 (word levels). If the live page differs from the clips, check that the deployed build has `ELEVENLABS_API_KEY` set and that `/api/health` returns `elevenlabs: true`.
