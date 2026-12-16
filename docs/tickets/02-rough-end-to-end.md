@@ -20,6 +20,11 @@ You record the demo sentence in the browser, see the text, and hear the beginner
 - [ ] The muffled beginner version plays end to end, on the deployed page
 - [ ] Word-edge test: 10 different sentences through the real Groq call, each checked by ear — pass is at least 8 of 10 with no clear leftover of a lost word and no damage to the words beside it; write the results here
 
+## Notes
+
+- Groq returned `x-ratelimit-limit-requests: 100` with a reset of `14m24s`. That looks like 100 requests a day, refilled one at a time. Confirm it on the Groq limits page.
+- Save each transcription from the 10-sentence test to a Git-ignored file (for example under `.voice-test/`), so we don't use up requests by repeating them.
+
 ## Out of scope
 
 Real word levels, level buttons, blur timing, Fix it, share clip, error handling.

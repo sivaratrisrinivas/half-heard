@@ -23,6 +23,10 @@ The whole demo path runs 10 times in a row, with every failure written down.
 - [ ] The whole demo path runs 10 times; every failure is written down
 - [ ] Fireworks still works after the Nexus pass ends: the pass lasts 7 days from 16 Dec 2026 (ends 23 Dec 2026), and judges may test the app later. Check `/api/health` and a Fix it call after it ends; if Fireworks stops working, switch to a working key or model, or make sure the saved examples cover it
 
+## Notes
+
+- One full session uses 2 transcriptions, so 100 a day is only about 50 sessions. Before launch, choose between a paid Groq plan and a second speech-to-text option. When the limit is reached, show the saved examples with a friendly message.
+
 ## Out of scope
 
 Dog mode (only if every ticket is done before the freeze), new features.
