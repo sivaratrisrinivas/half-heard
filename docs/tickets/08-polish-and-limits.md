@@ -21,6 +21,7 @@ The whole demo path runs 10 times in a row, with every failure written down.
 - [ ] Every saved-example fixed version passes the word-level check or shows a hint
 - [ ] The CEFR-J credit is shown on the page
 - [ ] The whole demo path runs 10 times; every failure is written down
+- [ ] Fireworks still works after the Nexus pass ends: the pass lasts 7 days from 16 Dec 2026 (ends 23 Dec 2026), and judges may test the app later. Check `/api/health` and a Fix it call after it ends; if Fireworks stops working, switch to a working key or model, or make sure the saved examples cover it
 
 ## Out of scope
 

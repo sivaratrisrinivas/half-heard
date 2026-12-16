@@ -1,6 +1,6 @@
 # 01 — Live skeleton
 
-Status: todo
+Status: in progress
 Time limit: 2 hours
 Depends on: 00 (recordings from the voice test can serve as the first saved-example audio)
 

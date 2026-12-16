@@ -64,7 +64,7 @@ record -> speech to text and word timings (Groq) -> snap word edges to quiet poi
 | Job | Use | Notes |
 |---|---|---|
 | Speech to text and word timings | Groq `whisper-large-v3-turbo` | Open-weight whisper, fast, free tier. Word timings come from the same call. Fireworks no longer serves a transcription endpoint (its docs page is gone), so we do not depend on it |
-| Fix it | Fireworks `deepseek-v4p1-flash-1214` | Platform API at `https://api.fireworks.ai/inference/v1`. Day one: check the key can call a named model. If it returns 403, use `auto`, restricted to open models, and log which model answered. Backup model: `glm-5p3-flash` |
+| Fix it | Fireworks `auto` (open models only) | Platform API at `https://api.fireworks.ai/inference/v1`. Day-one check (16 Dec 2026): `deepseek-v4p1-flash-1214` returns 403 on the Nexus plan, so the app uses `auto`. `auto` answered with model `deepseek-v4p1-flash-1214-ultrafast`; log which model answers. Backup model: `glm-5p3-flash` |
 | Word levels | CEFR-J Vocabulary Profile 1.5 | https://github.com/openlanguageprofiles/olp-en-cefrj |
 | Voice | none | The user's own recording, muffled in the browser with Web Audio. No ElevenLabs, no voice cloning |
 

@@ -1,0 +1,4 @@
+# never upload local secrets or voice-test files
+.env
+.env.*
+.voice-test/
