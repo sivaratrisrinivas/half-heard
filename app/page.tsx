@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { encodeWav } from "../lib/wav.mjs";
 import { M350_CUTOFF, M350_Q_DB } from "../lib/biquad.mjs";
-import { applyMuffle, lostWordReport, muffleWindows } from "../lib/muffle.mjs";
+import { applyMuffle, muffleWindows } from "../lib/muffle.mjs";
+import { LEARNER_LEVELS, LEVEL_NAMES, lostWordsAtLevel } from "../lib/word-levels.mjs";
 import { TEST_SENTENCES } from "../lib/test-sentences";
 
 const MAX_SECONDS = 15;
@@ -18,7 +19,7 @@ export default function Home() {
   const [status, setStatus] = useState("");
   const [agc, setAgc] = useState<string>("");
   const [muffled, setMuffled] = useState<string[]>([]);
-  const [notFound, setNotFound] = useState<string[]>([]);
+  const [allClear, setAllClear] = useState(false);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const originalRef = useRef<AudioBuffer | null>(null);
@@ -48,7 +49,7 @@ export default function Home() {
     setStatus("");
     setText("");
     setMuffled([]);
-    setNotFound([]);
+    setAllClear(false);
     beginnerRef.current = null;
     originalRef.current = null;
     try {
@@ -135,6 +136,20 @@ export default function Home() {
       setText(json.text);
       const words: Word[] = json.words ?? [];
 
+      // Beginner (A1) until the level buttons arrive in ticket 05.
+      const report = lostWordsAtLevel(words, LEARNER_LEVELS.beginner);
+      if (report.lost.length === 0) {
+        // Nothing lost: play the original untouched (BRIEF playback rule),
+        // and say so instead of playing a "muffled" version that sounds
+        // the same.
+        beginnerRef.current = original;
+        setMuffled([]);
+        setAllClear(true);
+        setStatus("");
+        setBusy(false);
+        return;
+      }
+
       // Filter a copy of the recording with the m-350 settings.
       const filterOff = new OfflineAudioContext(1, mono.length, sampleRate);
       const fBuf = filterOff.createBuffer(1, mono.length, sampleRate);
@@ -155,14 +170,18 @@ export default function Home() {
       const filteredBuffer = await filterOff.startRendering();
       const filtered = filteredBuffer.getChannelData(0);
 
-      const report = lostWordReport(words, selected.lostWords);
       const windows = muffleWindows(words, report.indices, mono.length / sampleRate);
       const out = applyMuffle(mono, filtered, windows, sampleRate);
       const beginner = ctx.createBuffer(1, out.length, sampleRate);
       beginner.copyToChannel(out, 0);
       beginnerRef.current = beginner;
-      setMuffled(report.indices.map((i: number) => words[i].word));
-      setNotFound(report.missing);
+      setMuffled(
+        report.lost.map(
+          (l: { word: string; level: number | null }) =>
+            `${l.word.replace(/[^A-Za-z']/g, "")} (${l.level === null ? "not in list" : LEVEL_NAMES[l.level - 1]})`,
+        ),
+      );
+      setAllClear(false);
       setStatus("");
       setBusy(false);
       playBuffer(beginner);
@@ -192,9 +211,7 @@ export default function Home() {
         ))}
       </select>
       <p>
-        <small>
-          Lost words (handwritten): {selected.lostWords.join(", ")} ({selected.note})
-        </small>
+        <small>({selected.note})</small>
       </p>
 
       <button type="button" onClick={recording ? stopRecording : startRecording} disabled={busy}>
@@ -210,13 +227,19 @@ export default function Home() {
       {text && <p>{text}</p>}
       {muffled.length > 0 && (
         <p>
-          <small>Muffled: {muffled.join(", ")}</small>
+          <small>Muffled (Beginner): {muffled.join(", ")}</small>
         </p>
       )}
-      {notFound.length > 0 && (
-        <p>
-          <small>Not found: {notFound.join(", ")}</small>
-        </p>
+      {allClear && (
+        <div>
+          <p>A beginner should catch every word. Nice and clear!</p>
+          <p>Try a harder one:</p>
+          <ul>
+            {TEST_SENTENCES.slice(0, 3).map((t) => (
+              <li key={t.id}>{t.sentence}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <p>
@@ -237,6 +260,14 @@ export default function Home() {
       <audio controls src="/saved-example/a-sentence-original.mp3" />
       <p>Beginner (muffled)</p>
       <audio controls src="/saved-example/a-sentence-beginner.mp3" />
+
+      <footer>
+        <small>
+          Word levels: CEFR-J Wordlist Version 1.5, compiled by Yukio Tono,
+          Tokyo University of Foreign Studies. Free for research and
+          commercial use with citation.
+        </small>
+      </footer>
     </main>
   );
 }

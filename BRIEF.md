@@ -77,7 +77,7 @@ API keys stay on the server (Vercel environment). Never send them to the browser
 - Compare base forms as well as the written form, so "dotted" and "ends" are handled. Use the lowest level found.
 - Some headwords in the list hold several spellings split by `/`. Split them.
 - Names and numbers are never lost.
-- A word missing from the list counts as lost. The allow-list is currently empty; add a word only if a real test shows that marking it lost is clearly wrong.
+- A word missing from the list counts as lost. The allow-list holds only modern words that beginners now know but the CEFR-J 1.5 list (built for 2018 course books) marks as hard or omits, shown wrong by the ticket 03 test run (16 Dec 2026): **laptop** (B2 in the list), **app** (missing), **website** (A2), **online** (A2), **wifi** (missing). Their plurals resolve through base forms. email, internet and okay are already A1 in the list, so they are not on it. Add a word only if a real test shows that marking it lost is clearly wrong.
 - **Known gap:** knowing "hand" and "in" does not mean knowing "hand in". Do not try to solve this now. Say so in Limits.
 
 Checked results, to use as test cases (these sentences are code test cases, not the saved examples):
