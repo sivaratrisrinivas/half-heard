@@ -1,0 +1,70 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "About — Half Heard",
+  description: "How Half Heard works, what happens to your recording, and credits.",
+};
+
+export default function About() {
+  return (
+    <div className="app">
+      <header className="top">
+        <span className="logo" aria-label="Half Heard">
+          <span className="logo-half">Half</span>{" "}
+          <span className="logo-heard" aria-hidden="true">Heard</span>
+        </span>
+        <Link className="about-link" href="/">
+          Back
+        </Link>
+      </header>
+      <article className="about">
+        <h1>About Half Heard</h1>
+        <p>
+          Half Heard plays your own classroom instruction back with the words a
+          beginner may not know muffled, so you can hear where a learner gets
+          lost. Then it suggests a simpler version and lets you record that in
+          your own voice.
+        </p>
+
+        <h2>This is a simulation</h2>
+        <p>
+          Real learners differ, and their first language matters. A word list
+          can&rsquo;t tell you what any one learner understands. Half Heard
+          simulates how a beginner may hear you.
+        </p>
+
+        <h2>What happens to your recording</h2>
+        <p>
+          Your recording goes to our server and to ElevenLabs (Scribe) to be
+          turned into text. Audio lives in server memory for one request only,
+          is never written to disk by us, and is never logged. Fix it sends only
+          the text of your sentence to Fireworks to suggest simpler words.
+        </p>
+
+        <h2>Credits</h2>
+        <ul>
+          <li>
+            Word levels: CEFR-J Wordlist Version 1.5, compiled by Yukio Tono,
+            Tokyo University of Foreign Studies. Free for research and
+            commercial use with citation.
+          </li>
+          <li>
+            English word check: SCOWL (Spell Checker Oriented Word Lists),
+            Copyright 2000&ndash;2018 Kevin Atkinson, used under its permissive
+            licence.
+          </li>
+          <li>
+            Typeface: Atkinson Hyperlegible, Braille Institute, used under the
+            SIL Open Font License 1.1.
+          </li>
+        </ul>
+      </article>
+      <footer className="foot">
+        <p>
+          <Link href="/">Back to Half Heard</Link>
+        </p>
+      </footer>
+    </div>
+  );
+}

@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Half Heard",
-  description: "Hear your own instructions the way a beginner hears them.",
+  description: "Hear your lesson the way a beginner does.",
 };
 
 export default function RootLayout({

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { encodeWav } from "../lib/wav.mjs";
 import { M350_CUTOFF, M350_Q_DB } from "../lib/biquad.mjs";
 import { M350_PAD, applyMuffle, muffleWindows } from "../lib/muffle.mjs";
@@ -176,6 +177,10 @@ export default function Home() {
   const [fixedError, setFixedError] = useState("");
   const [fixedNote, setFixedNote] = useState("");
   const [playingKind, setPlayingKind] = useState<"main" | "fixed" | null>(null);
+  const [exampleOpen, setExampleOpen] = useState(false);
+  const [examplePlaying, setExamplePlaying] = useState<"original" | "beginner" | null>(null);
+  const [compareSharp, setCompareSharp] = useState(false);
+  const exampleAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -258,6 +263,7 @@ export default function Home() {
   async function playFromStart(
     buffer: AudioBuffer | null,
     kind: "main" | "fixed" = "main",
+    onEnded?: () => void,
   ) {
     if (!buffer) return;
     stopPlayback();
@@ -284,6 +290,7 @@ export default function Home() {
       setPlaying(false);
       setPlayingKind(null);
       setPlayTime(0);
+      onEnded?.();
     };
     const startedAt = ctx.currentTime;
     src.start();
@@ -302,6 +309,45 @@ export default function Home() {
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
+  }
+
+  // The ending: play the first sentence (at the chosen level), then the new
+  // sentence, back to back. The blurred words sharpen as the new one plays.
+  async function playBoth() {
+    if (!levelBufferRef.current || !fixedLevelBufferRef.current) return;
+    setCompareSharp(false);
+    await playFromStart(levelBufferRef.current, "main", () => {
+      setCompareSharp(true);
+      void playFromStart(fixedLevelBufferRef.current, "fixed");
+    });
+  }
+
+  function playExample(kind: "original" | "beginner") {
+    const audio = exampleAudioRef.current;
+    if (!audio) return;
+    if (examplePlaying === kind && !audio.paused) {
+      audio.pause();
+      setExamplePlaying(null);
+      return;
+    }
+    stopPlayback();
+    audio.src =
+      kind === "beginner"
+        ? "/saved-example/a-sentence-beginner.mp3"
+        : "/saved-example/a-sentence-original.mp3";
+    audio.currentTime = 0;
+    setExamplePlaying(kind);
+    void audio.play().catch(() => setExamplePlaying(null));
+  }
+
+  function openExample() {
+    if (exampleOpen && examplePlaying) {
+      exampleAudioRef.current?.pause();
+      setExamplePlaying(null);
+      return;
+    }
+    setExampleOpen(true);
+    playExample("beginner");
   }
 
   function clearTimers() {
@@ -330,6 +376,7 @@ export default function Home() {
   // suggestion is cleared or replaced).
   function clearFixedRecording() {
     fixedTokenRef.current++;
+    setCompareSharp(false);
     stopFixedTimers();
     const rec = fixedRecorderRef.current;
     if (rec) {
@@ -393,6 +440,8 @@ export default function Home() {
   async function startRecording() {
     setError("");
     setNote("");
+    exampleAudioRef.current?.pause();
+    setExamplePlaying(null);
     resetResult();
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
@@ -1061,15 +1110,36 @@ export default function Home() {
               : `Playing the ${levelLabel(level).toLowerCase()} version…`
             : "Done. Tap a word to correct it, then play.";
 
-  return (
-    <main>
-      <h1>Half Heard</h1>
-      <p>Say something you would tell your class.</p>
+  const lessonClear =
+    step === "result" &&
+    fixedStep === "result" &&
+    fixedWords.length > 0 &&
+    fixedLostIndices.length === 0;
 
+  const header = (
+    <header className="top">
+      <span className={`logo${lessonClear ? " logo-clear" : ""}`} aria-label="Half Heard">
+        <span className="logo-half">Half</span>{" "}
+        <span className="logo-heard" aria-hidden="true">Heard</span>
+      </span>
+      {step !== "ready" && (
+        <Link className="about-link" href="/about">
+          About
+        </Link>
+      )}
+    </header>
+  );
+
+  const footer = (
+    <footer className="foot">
+      <p>A simulation. Real learners differ.</p>
+      <p>
+        <Link href="/about">About, privacy and credits</Link>
+      </p>
       {isLocal && (
-        <div>
+        <details className="local">
+          <summary>Local test controls</summary>
           <label htmlFor="test-sentence">Test sentence</label>
-          <br />
           <select
             id="test-sentence"
             value={testId}
@@ -1083,7 +1153,7 @@ export default function Home() {
             ))}
           </select>
           <p>
-            <small>({selected.note})</small>
+            <small>{selected.note}</small>
           </p>
           <p>
             <label>
@@ -1098,53 +1168,140 @@ export default function Home() {
               Use the saved example as the recording (local test mode)
             </label>
           </p>
-        </div>
+        </details>
       )}
+    </footer>
+  );
 
-      <p className="step" aria-live="polite">
+  // While recording the new version, show only the new sentence, very large.
+  if (
+    step === "result" &&
+    currentOption &&
+    (fixedStep === "recording" || fixedStep === "working")
+  ) {
+    return (
+      <main className="focused">
+        <p className="say-it-sentence">{currentOption.suggestion}</p>
+        {fixedStep === "recording" ? (
+          <>
+            <p className="timer" aria-live="polite">
+              Recording… {fixedElapsed.toFixed(1)}s / {MAX_SECONDS}s
+            </p>
+            <button type="button" className="primary" onClick={stopFixedRecording}>
+              Stop
+            </button>
+          </>
+        ) : (
+          <p className="working-text" aria-live="polite">
+            Turning your new sentence into text…
+          </p>
+        )}
+      </main>
+    );
+  }
+
+  const showCompare =
+    step === "result" && fixedStep === "result" && fixedWords.length > 0;
+  const showFix =
+    step === "result" && !showCompare && lostIndices.length > 0 && fixState !== "idle";
+  const showHear = step === "result" && !showCompare && !showFix && words.length > 0;
+
+  return (
+    <div className="app">
+      {header}
+      <p className="sr-only" aria-live="polite">
         {stepText}
       </p>
-      {step === "recording" && (
-        <p>
-          <small>Up to {MAX_SECONDS} seconds. Keep it to one instruction.</small>
-        </p>
-      )}
 
-      <button
-        type="button"
-        onClick={step === "recording" ? stopRecording : startRecording}
-        disabled={step === "working"}
-      >
-        {step === "recording" ? "Stop" : step === "result" ? "Record again" : "Record"}
-      </button>
-
-      {note && <p>{note}</p>}
-      {error && (
-        <div className="message" role="alert">
-          <p>{error}</p>
-          <p>
-            <a href="#saved-example">Try the saved example instead</a>
-          </p>
-        </div>
-      )}
-
-      {step === "result" && words.length > 0 && (
-        <div>
-          <div className="levels" role="group" aria-label="Learner level">
-            {LEVEL_BUTTONS.map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className="level"
-                aria-pressed={level === b.key}
-                onClick={() => selectLevel(b.key)}
-              >
-                {b.label}
-              </button>
-            ))}
+      {step === "ready" && (
+        <section className="screen start">
+          <h1 className="tagline">Hear your lesson the way a beginner does.</h1>
+          <div className="actions-row">
+            <button type="button" className="primary" onClick={() => void startRecording()}>
+              Record
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-expanded={exampleOpen}
+              onClick={openExample}
+            >
+              {exampleOpen && examplePlaying === "beginner" ? "Stop example" : "Hear an example"}
+            </button>
           </div>
+          {error && (
+            <div className="message" role="alert">
+              <p>{error}</p>
+              <p>
+                <button type="button" className="link-btn" onClick={openExample}>
+                  Hear the saved example instead
+                </button>
+              </p>
+            </div>
+          )}
+          {note && <p className="small">{note}</p>}
+          {exampleOpen && (
+            <div className="example">
+              <p className="label">Saved example</p>
+              <p className="example-sentence">
+                Could you <span className="word blurred">grab</span> the{" "}
+                <span className="word blurred">scissors</span> from the{" "}
+                <span className="word blurred">drawer</span> and cut along the{" "}
+                <span className="word blurred">dotted</span> line?
+              </p>
+              <p className="small">This simulates how a beginner may hear it.</p>
+              <div className="controls">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => playExample("beginner")}
+                >
+                  {examplePlaying === "beginner" ? "Pause beginner" : "Play beginner"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => playExample("original")}
+                >
+                  {examplePlaying === "original" ? "Pause original" : "Play original"}
+                </button>
+              </div>
+              <audio
+                ref={exampleAudioRef}
+                preload="none"
+                onEnded={() => setExamplePlaying(null)}
+              />
+            </div>
+          )}
+        </section>
+      )}
 
-          <p>Your words:</p>
+      {step === "recording" && (
+        <section className="screen stage-prompt">
+          <p className="prompt">Say something you would tell your class.</p>
+          <p className="timer" aria-live="polite">
+            Recording… {elapsed.toFixed(1)}s / {MAX_SECONDS}s
+          </p>
+          <button type="button" className="primary" onClick={stopRecording}>
+            Stop
+          </button>
+          <p className="small">Up to {MAX_SECONDS} seconds. Keep it to one instruction.</p>
+        </section>
+      )}
+
+      {step === "working" && (
+        <section className="screen working">
+          <p className="working-text" aria-live="polite">
+            Turning your recording into text…
+          </p>
+        </section>
+      )}
+
+      {showHear && (
+        <section className="screen hear">
+          <p className="eyebrow">
+            Hear it · {levelLabel(level)}
+          </p>
           <div className="words">
             {words.map((w, i) => {
               const cls = ["word"];
@@ -1190,10 +1347,7 @@ export default function Home() {
                     </button>
                   </div>
                   <p className="word-edit-hint">
-                    <small>
-                      Did we mishear you? Fix the text here. Your recording
-                      stays the same.
-                    </small>
+                    Did we mishear you? Fix the text here. Your recording stays the same.
                   </p>
                   <button
                     type="button"
@@ -1221,240 +1375,254 @@ export default function Home() {
             })}
           </div>
 
+          <p className="sim-note">
+            This simulates how a learner at {levelLabel(level)} may hear you.
+          </p>
           {muffledLabels.length > 0 && (
-            <p>
-              <small>
-                Muffled at {levelLabel(level)}: {muffledLabels.join(", ")}
-              </small>
-            </p>
+            <p className="small">Muffled at {levelLabel(level)}: {muffledLabels.join(", ")}</p>
           )}
           {returnedIndices.length > 0 && (
-            <p>
-              <small>
-                Back at this level:{" "}
-                {returnedIndices.map((i) => words[i].word).join(", ")}
-              </small>
+            <p className="small">
+              Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
             </p>
           )}
           {allClear && (
-            <div>
+            <div className="clear-block">
               <p>Nice and clear! Nothing is muffled at this level.</p>
               {isLocal && (
-                <>
-                  <p>Try a harder one:</p>
-                  <ul>
-                    {TEST_SENTENCES.slice(0, 3).map((t) => (
-                      <li key={t.id}>{t.sentence}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-          )}
-
-          <p>
-            <button type="button" onClick={() => void playFromStart(originalRef.current)}>
-              Play original
-            </button>{" "}
-            <button type="button" onClick={() => void playFromStart(levelBufferRef.current)}>
-              Play {levelLabel(level).toLowerCase()} version
-            </button>
-          </p>
-
-          {lostIndices.length > 0 && (
-            <div className="fix-it">
-              <p>
-                <button
-                  type="button"
-                  onClick={() => void runFixIt()}
-                  disabled={fixState === "loading"}
-                >
-                  {fixState === "done" ? "Fix it again" : "Fix it"}
-                </button>
-              </p>
-              {fixState === "loading" && (
-                <p className="step" aria-live="polite">
-                  Finding simpler words… this can take a few seconds.
+                <p className="small">
+                  Try a harder one: {TEST_SENTENCES.slice(0, 3).map((t) => t.sentence).join(" / ")}
                 </p>
               )}
-              {fixState === "error" && (
-                <div className="message" role="alert">
-                  <p>{fixError}</p>
-                  <p>
-                    <small>
-                      The rest of the page still works: you can still play your
-                      recording and change levels.
-                    </small>
-                  </p>
-                </div>
-              )}
-              {fixState === "done" && currentOption && (
-                <div>
-                  <p>
-                    <strong>Your sentence:</strong>{" "}
-                    {words.map((w) => w.word).join(" ")}
-                  </p>
-                  <p>
-                    <strong>Simpler version:</strong> {currentOption.suggestion}
-                  </p>
-                  <p>
-                    <small>
-                      {lostIndices.length} hard{" "}
-                      {lostIndices.length === 1 ? "word" : "words"} →{" "}
-                      {currentOption.lost.length}{" "}
-                      {currentOption.lost.length === 1 ? "word" : "words"} at{" "}
-                      {levelLabel(level)}
-                    </small>
-                  </p>
-                  {fixResult?.message && <p>{fixResult.message}</p>}
-                  {onlyObjects && (
-                    <p>Your sentence is already good. Just show these.</p>
-                  )}
-                  {currentOption.hints.length > 0 && (
-                    <>
-                      <p>Show or do:</p>
-                      <ul>
-                        {currentOption.hints.map((h, i) => (
-                          <li key={`${h.word}-${i}`}>
-                            <strong>{h.word}</strong>: {h.hint}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                  {currentOption.lost.length > 0 &&
-                    currentOption.hints.length === 0 && (
-                      <p>
-                        <small>
-                          Still hard at this level:{" "}
-                          {currentOption.lost.map((l) => l.word).join(", ")}.
-                        </small>
-                      </p>
-                    )}
-                  {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
-                    <p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopPlayback();
-                          clearFixedRecording();
-                          setFixOptionIndex((i) => i + 1);
-                        }}
-                      >
-                        Another version
-                      </button>
-                    </p>
-                  )}
-
-                  <p>
-                    <button
-                      type="button"
-                      onClick={
-                        fixedStep === "recording"
-                          ? stopFixedRecording
-                          : () => void startFixedRecording()
-                      }
-                      disabled={fixedStep === "working"}
-                    >
-                      {fixedStep === "recording"
-                        ? "Stop"
-                        : fixedStep === "result"
-                          ? "Record again"
-                          : "Now say it yourself"}
-                    </button>{" "}
-                    {fixedStep === "recording" && (
-                      <small>
-                        Recording… {fixedElapsed.toFixed(1)}s / {MAX_SECONDS}s
-                      </small>
-                    )}
-                  </p>
-                  {fixedStep === "working" && (
-                    <p className="step" aria-live="polite">
-                      Working… turning your new sentence into text.
-                    </p>
-                  )}
-                  {fixedNote && <p>{fixedNote}</p>}
-                  {fixedError && (
-                    <div className="message" role="alert">
-                      <p>{fixedError}</p>
-                    </div>
-                  )}
-                  {fixedStep === "result" && fixedWords.length > 0 && (
-                    <div>
-                      <p>What you said:</p>
-                      <div className="words">
-                        {fixedWords.map((w, i) => {
-                          const cls = ["word", "fixed-word"];
-                          if (fixedLostIndices.includes(i)) cls.push("lost");
-                          if (fixedBlurredNow.includes(i)) cls.push("blurred");
-                          return (
-                            <span key={`${w.word}-${i}`} className={cls.join(" ")}>
-                              {w.word}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      {fixedMuffledLabels.length > 0 ? (
-                        <p>
-                          <small>
-                            Muffled at {levelLabel(level)}:{" "}
-                            {fixedMuffledLabels.join(", ")}
-                          </small>
-                        </p>
-                      ) : (
-                        <p>
-                          <small>Nothing is muffled at this level.</small>
-                        </p>
-                      )}
-                      <p>
-                        <small>
-                          {compareText(
-                            lostIndices.length,
-                            fixedLostIndices.length,
-                            allShown,
-                          )}
-                        </small>
-                      </p>
-                      <p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void playFromStart(fixedLevelBufferRef.current, "fixed")
-                          }
-                        >
-                          Play your new sentence
-                        </button>
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
-        </div>
+
+          <div className="levels" role="group" aria-label="Learner level">
+            {LEVEL_BUTTONS.map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                className="level"
+                aria-pressed={level === b.key}
+                onClick={() => selectLevel(b.key)}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="controls">
+            {lostIndices.length > 0 ? (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void runFixIt()}
+              >
+                Fix it
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void playFromStart(levelBufferRef.current)}
+              >
+                Play again
+              </button>
+            )}
+            {lostIndices.length > 0 && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void playFromStart(levelBufferRef.current)}
+              >
+                Play {levelLabel(level).toLowerCase()} version
+              </button>
+            )}
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void playFromStart(originalRef.current)}
+            >
+              Play original
+            </button>
+            <button type="button" className="ghost" onClick={() => void startRecording()}>
+              Record again
+            </button>
+          </div>
+        </section>
       )}
 
-      <h2 id="saved-example">Saved example</h2>
-      <p>
-        &ldquo;Could you grab the scissors from the drawer and cut along the
-        dotted line?&rdquo;
-      </p>
-      <p>Original</p>
-      <audio controls playsInline preload="none" src="/saved-example/a-sentence-original.mp3" />
-      <p>Beginner (muffled)</p>
-      <audio controls playsInline preload="none" src="/saved-example/a-sentence-beginner.mp3" />
+      {showFix && (
+        <section className="screen fix">
+          <p className="eyebrow">Fix it · {levelLabel(level)}</p>
+          <p className="sentence old-sentence">{words.map((w) => w.word).join(" ")}</p>
 
-      <footer>
-        <small>
-          Word levels: CEFR-J Wordlist Version 1.5, compiled by Yukio Tono,
-          Tokyo University of Foreign Studies. Free for research and
-          commercial use with citation.
-          <br />
-          English word check: SCOWL (Spell Checker Oriented Word Lists),
-          Copyright 2000&ndash;2018 Kevin Atkinson, used under its
-          permissive licence.
-        </small>
-      </footer>
-    </main>
+          {fixState === "loading" && (
+            <p className="working-text" aria-live="polite">
+              Finding simpler words… this can take a few seconds.
+            </p>
+          )}
+
+          {fixState === "error" && (
+            <>
+              <div className="message" role="alert">
+                <p>{fixError}</p>
+                <p className="small">
+                  The rest of the page still works: you can still play your recording and
+                  change levels.
+                </p>
+              </div>
+              <div className="controls">
+                <button type="button" className="primary" onClick={() => void runFixIt()}>
+                  Try again
+                </button>
+                <button type="button" className="ghost" onClick={clearFix}>
+                  Back
+                </button>
+              </div>
+            </>
+          )}
+
+          {fixState === "done" && currentOption && (
+            <>
+              <p className="label">Try saying</p>
+              <p className="suggestion">{currentOption.suggestion}</p>
+              <p className="stat">
+                {lostIndices.length} hard {lostIndices.length === 1 ? "word" : "words"} →{" "}
+                {currentOption.lost.length} {currentOption.lost.length === 1 ? "word" : "words"} at{" "}
+                {levelLabel(level)}
+              </p>
+              {fixResult?.message && <p className="small">{fixResult.message}</p>}
+              {onlyObjects && <p>Your sentence is already good. Just show these.</p>}
+              {currentOption.hints.length > 0 && (
+                <div className="hints-block">
+                  <p className="label">Show or do</p>
+                  <ul className="hints">
+                    {currentOption.hints.map((h, i) => (
+                      <li key={`${h.word}-${i}`}>
+                        <strong>{h.word}</strong>: {h.hint}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {currentOption.lost.length > 0 && currentOption.hints.length === 0 && (
+                <p className="small">
+                  Still hard at this level: {currentOption.lost.map((l) => l.word).join(", ")}.
+                </p>
+              )}
+              {fixedNote && <p className="small">{fixedNote}</p>}
+              {fixedError && (
+                <div className="message" role="alert">
+                  <p>{fixedError}</p>
+                </div>
+              )}
+              <div className="controls">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void startFixedRecording()}
+                >
+                  Now say it yourself
+                </button>
+                {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      stopPlayback();
+                      clearFixedRecording();
+                      setFixOptionIndex((i) => i + 1);
+                    }}
+                  >
+                    Another version
+                  </button>
+                )}
+                <button type="button" className="ghost" onClick={clearFix}>
+                  Back
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {showCompare && (
+        <section className="screen compare">
+          <p className="eyebrow">Compare · {levelLabel(level)}</p>
+          <p className="stat big">
+            {lostIndices.length} {lostIndices.length === 1 ? "word" : "words"} lost →{" "}
+            {fixedLostIndices.length}
+          </p>
+          <div className="compare-block">
+            <p className="label">Before</p>
+            <p className={`sentence before-sentence${compareSharp ? " sharp" : ""}`}>
+              {words.map((w, i) => {
+                const cls = ["word", "fixed-word"];
+                if (lostIndices.includes(i)) cls.push("lost", "blurred");
+                return (
+                  <Fragment key={`${w.word}-${i}`}>
+                    <span className={cls.join(" ")}>{w.word}</span>{" "}
+                  </Fragment>
+                );
+              })}
+            </p>
+            <p className="label">Now</p>
+            <p className="sentence after-sentence">
+              {fixedWords.map((w, i) => {
+                const cls = ["word", "fixed-word"];
+                if (fixedLostIndices.includes(i)) cls.push("lost");
+                if (fixedBlurredNow.includes(i)) cls.push("blurred");
+                return (
+                  <Fragment key={`${w.word}-${i}`}>
+                    <span className={cls.join(" ")}>{w.word}</span>{" "}
+                  </Fragment>
+                );
+              })}
+            </p>
+          </div>
+          {fixedMuffledLabels.length > 0 ? (
+            <p className="small">
+              Muffled at {levelLabel(level)}: {fixedMuffledLabels.join(", ")}
+            </p>
+          ) : (
+            <p className="small">Nothing is muffled at this level.</p>
+          )}
+          <p className="small">
+            {compareText(lostIndices.length, fixedLostIndices.length, allShown)}
+          </p>
+          {fixedNote && <p className="small">{fixedNote}</p>}
+          {fixedError && (
+            <div className="message" role="alert">
+              <p>{fixedError}</p>
+            </div>
+          )}
+          <div className="controls">
+            <button type="button" className="primary" onClick={() => void playBoth()}>
+              {playingKind === "main"
+                ? "Playing first sentence…"
+                : playingKind === "fixed"
+                  ? "Playing new sentence…"
+                  : "Hear both"}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void startFixedRecording()}
+            >
+              Say it again
+            </button>
+            <button type="button" className="ghost" onClick={clearFix}>
+              Change level
+            </button>
+            <button type="button" className="ghost" onClick={() => void startRecording()}>
+              Start over
+            </button>
+          </div>
+        </section>
+      )}
+
+      {footer}
+    </div>
   );
 }
