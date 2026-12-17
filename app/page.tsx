@@ -5,9 +5,14 @@ import Link from "next/link";
 import { encodeWav } from "../lib/wav.mjs";
 import { M350_CUTOFF, M350_Q_DB } from "../lib/biquad.mjs";
 import { M350_PAD, applyMuffle, muffleWindows } from "../lib/muffle.mjs";
-import { LEVEL_NAMES, lostWordsAtLevel } from "../lib/word-levels.mjs";
+import { lostWordsAtLevel } from "../lib/word-levels.mjs";
 import { TEST_SENTENCES } from "../lib/test-sentences";
 import { FIXTURE_AUDIO_URL, FIXTURE_WORDS } from "../lib/local-fixture";
+import {
+  SAVED_EXAMPLES,
+  SAVED_EXAMPLE_ORDER,
+  type SavedExampleId,
+} from "../lib/saved-examples";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
@@ -34,17 +39,35 @@ type FixResult = FixOption & {
 
 const normFixWord = (s: string) => s.toLowerCase().replace(/[^a-z']/g, "");
 
-function compareText(before: number, now: number, showing: boolean) {
-  const b = `${before} ${before === 1 ? "word" : "words"} lost`;
-  if (now === 0) return `Before: ${b}. Now: 0. Clear!`;
-  const n = `${now} ${now === 1 ? "word" : "words"} lost`;
-  if (now < before) {
-    return `Before: ${b}. Now: ${n}${showing ? ", and you're showing it." : "."}`;
+const cleanWord = (s: string) => s.replace(/[^A-Za-z']/g, "");
+
+// One plain line that says the result once.
+function compareLine(before: number, now: number, lost: string[], showing: boolean) {
+  if (now === 0) return "Nothing is left. It's clear!";
+  if (now >= before) {
+    return `Still ${now} ${now === 1 ? "word" : "words"} lost — try saying the simpler version again.`;
   }
-  if (now === before) {
-    return `Before: ${b}. Now: ${n}. That's not simpler yet — try saying the simpler version again.`;
-  }
-  return `Before: ${b}. Now: ${n}. That one has more hard words, so it isn't simpler yet — try saying the simpler version again.`;
+  const names = lost.map((w) => `'${cleanWord(w)}'`);
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const tail = showing
+    ? now === 1
+      ? ", and you're pointing to it."
+      : ", and you're pointing to them."
+    : ".";
+  return `Only ${list} ${now === 1 ? "is" : "are"} left${tail}`;
+}
+
+function missingLine(level: LevelKey, lost: number, total: number) {
+  const who =
+    level === 1
+      ? "A beginner"
+      : level === 2
+        ? "An elementary learner"
+        : "An intermediate learner";
+  return `${who} may miss ${lost} of these ${total} words.`;
 }
 
 const LEVEL_BUTTONS: { key: LevelKey; label: string }[] = [
@@ -159,7 +182,6 @@ export default function Home() {
   const [level, setLevel] = useState<LevelKey>(1);
   const [lostIndices, setLostIndices] = useState<number[]>([]);
   const [returnedIndices, setReturnedIndices] = useState<number[]>([]);
-  const [muffledLabels, setMuffledLabels] = useState<string[]>([]);
   const [allClear, setAllClear] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [playTime, setPlayTime] = useState(0);
@@ -173,14 +195,13 @@ export default function Home() {
   const [fixedElapsed, setFixedElapsed] = useState(0);
   const [fixedWords, setFixedWords] = useState<Word[]>([]);
   const [fixedLostIndices, setFixedLostIndices] = useState<number[]>([]);
-  const [fixedMuffledLabels, setFixedMuffledLabels] = useState<string[]>([]);
   const [fixedError, setFixedError] = useState("");
   const [fixedNote, setFixedNote] = useState("");
   const [playingKind, setPlayingKind] = useState<"main" | "fixed" | null>(null);
-  const [exampleOpen, setExampleOpen] = useState(false);
-  const [examplePlaying, setExamplePlaying] = useState<"original" | "beginner" | null>(null);
+  const [savedId, setSavedId] = useState<SavedExampleId | null>(null);
+  const [exampleLoading, setExampleLoading] = useState(false);
   const [compareSharp, setCompareSharp] = useState(false);
-  const exampleAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [micQuiet, setMicQuiet] = useState(false);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -212,6 +233,11 @@ export default function Home() {
   const fixedOriginalRef = useRef<AudioBuffer | null>(null);
   const fixedLevelBufferRef = useRef<AudioBuffer | null>(null);
   const fixedSampleRateRef = useRef(0);
+  const exampleTokenRef = useRef(0);
+  const levelBarRef = useRef<HTMLDivElement | null>(null);
+  const meterRafRef = useRef<number | null>(null);
+  const meterSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const quietSinceRef = useRef<number | null>(null);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
 
@@ -222,6 +248,12 @@ export default function Home() {
       if (fixedLimitTimerRef.current) clearTimeout(fixedLimitTimerRef.current);
       if (fixedTickRef.current) clearInterval(fixedTickRef.current);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
+      try {
+        meterSrcRef.current?.disconnect();
+      } catch {
+        // already disconnected
+      }
       playToken++;
       try {
         sourceRef.current?.stop();
@@ -322,32 +354,135 @@ export default function Home() {
     });
   }
 
-  function playExample(kind: "original" | "beginner") {
-    const audio = exampleAudioRef.current;
-    if (!audio) return;
-    if (examplePlaying === kind && !audio.paused) {
-      audio.pause();
-      setExamplePlaying(null);
-      return;
+  function stopMeter() {
+    if (meterRafRef.current) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
     }
-    stopPlayback();
-    audio.src =
-      kind === "beginner"
-        ? "/saved-example/a-sentence-beginner.mp3"
-        : "/saved-example/a-sentence-original.mp3";
-    audio.currentTime = 0;
-    setExamplePlaying(kind);
-    void audio.play().catch(() => setExamplePlaying(null));
+    try {
+      meterSrcRef.current?.disconnect();
+    } catch {
+      // already disconnected
+    }
+    meterSrcRef.current = null;
+    quietSinceRef.current = null;
+    setMicQuiet(false);
   }
 
-  function openExample() {
-    if (exampleOpen && examplePlaying) {
-      exampleAudioRef.current?.pause();
-      setExamplePlaying(null);
-      return;
+  // Simple live sound level while recording, so the teacher can see the
+  // microphone is working. Very quiet for 1.5 s shows a closer-mic hint.
+  function startMeter(stream: MediaStream) {
+    stopMeter();
+    const ctx = ensureCtx();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    meterSrcRef.current = src;
+    const data = new Uint8Array(analyser.fftSize);
+    const loop = () => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      const db = 20 * Math.log10(rms + 1e-7);
+      const level = Math.max(0, Math.min(1, (db + 50) / 40));
+      const bar = levelBarRef.current;
+      if (bar) bar.style.transform = `scaleX(${Math.max(0.03, level)})`;
+      const now = performance.now();
+      if (rms < 0.008) {
+        if (quietSinceRef.current === null) quietSinceRef.current = now;
+        if (now - quietSinceRef.current > 1500) setMicQuiet(true);
+      } else {
+        quietSinceRef.current = null;
+        setMicQuiet((q) => (q ? false : q));
+      }
+      meterRafRef.current = requestAnimationFrame(loop);
+    };
+    meterRafRef.current = requestAnimationFrame(loop);
+  }
+
+  async function fetchDecode(ctx: AudioContext, url: string) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("audio unavailable");
+    return decodeAudio(ctx, await res.arrayBuffer());
+  }
+
+  // Saved example: the whole journey (hear it, fix it, compare) from
+  // pre-recorded, pre-muffled audio. No microphone, no API calls.
+  async function openSavedExample(id: SavedExampleId) {
+    stopPlayback();
+    stopMeter();
+    resetResult();
+    const token = ++exampleTokenRef.current;
+    setSavedId(id);
+    setError("");
+    setNote("");
+    setExampleLoading(true);
+    const ex = SAVED_EXAMPLES[id];
+    try {
+      const ctx = ensureCtx();
+      const [origBuf, begBuf, afterBuf] = await Promise.all([
+        fetchDecode(ctx, ex.before.originalUrl),
+        fetchDecode(ctx, ex.before.beginnerUrl),
+        fetchDecode(ctx, ex.after.beginnerUrl),
+      ]);
+      if (token !== exampleTokenRef.current) return;
+      const en = await loadEnglishWords().catch(() => null);
+      if (token !== exampleTokenRef.current) return;
+      englishRef.current = en;
+      originalRef.current = origBuf;
+      levelBufferRef.current = begBuf;
+      fixedOriginalRef.current = afterBuf;
+      fixedLevelBufferRef.current = afterBuf;
+      const beforeWords = ex.before.words;
+      const afterWords = ex.after.words;
+      const beforeReport = lostWordsAtLevel(beforeWords, 1, en);
+      const afterReport = lostWordsAtLevel(afterWords, 1, en);
+      setWords(beforeWords);
+      setLevel(1);
+      setLostIndices(beforeReport.indices);
+      setReturnedIndices([]);
+      setAllClear(beforeReport.lost.length === 0);
+      setFixedWords(afterWords);
+      setFixedLostIndices(afterReport.indices);
+      setFixResult({
+        suggestion: ex.after.suggestion,
+        hints: ex.after.hints,
+        lost: afterReport.lost.map((l: { word: string; level: number | null }) => ({
+          word: l.word,
+          level: l.level,
+          levelName: null,
+        })),
+        unhintedLost: [],
+      });
+      setFixOptionIndex(0);
+      setFixState("idle");
+      setFixError("");
+      setFixedStep("idle");
+      setFixedError("");
+      setFixedNote("");
+      setEditing(null);
+      setEditText("");
+      setExampleLoading(false);
+      setStep("result");
+      await playFromStart(levelBufferRef.current, "main");
+    } catch {
+      if (token !== exampleTokenRef.current) return;
+      setExampleLoading(false);
+      setSavedId(null);
+      setStep("ready");
+      setError("The saved example could not load. Please try again.");
     }
-    setExampleOpen(true);
-    playExample("beginner");
+  }
+
+  function nextSavedExample(): SavedExampleId {
+    if (!savedId) return "stomach";
+    const i = SAVED_EXAMPLE_ORDER.indexOf(savedId);
+    return SAVED_EXAMPLE_ORDER[(i + 1) % SAVED_EXAMPLE_ORDER.length];
   }
 
   function clearTimers() {
@@ -402,30 +537,33 @@ export default function Home() {
     setFixedElapsed(0);
     setFixedWords([]);
     setFixedLostIndices([]);
-    setFixedMuffledLabels([]);
     setFixedError("");
     setFixedNote("");
   }
 
   // Changing level, fixing a word or recording again clears the old
-  // suggestion (and any recording of the new sentence).
-  function clearFix() {
+  // suggestion (and any recording of the new sentence). In a saved
+  // example, Back keeps the saved new-version audio for Compare.
+  function clearFix(force = false) {
     fixTokenRef.current++;
     stopPlayback();
     setFixState("idle");
+    setFixError("");
+    if (savedId && !force) return;
     setFixResult(null);
     setFixOptionIndex(0);
-    setFixError("");
     clearFixedRecording();
   }
 
   function resetResult() {
-    clearFix();
+    exampleTokenRef.current++;
+    setSavedId(null);
+    clearFix(true);
+    setExampleLoading(false);
     setWords([]);
     setLevel(1);
     setLostIndices([]);
     setReturnedIndices([]);
-    setMuffledLabels([]);
     setAllClear(false);
     setEditing(null);
     setEditText("");
@@ -440,8 +578,7 @@ export default function Home() {
   async function startRecording() {
     setError("");
     setNote("");
-    exampleAudioRef.current?.pause();
-    setExamplePlaying(null);
+    stopMeter();
     resetResult();
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
@@ -459,6 +596,7 @@ export default function Home() {
         audio: { autoGainControl: true, channelCount: 1 },
       });
       streamRef.current = stream;
+      startMeter(stream);
       const mimeType = pickMimeType();
       mimeRef.current = mimeType;
       let recorder: MediaRecorder;
@@ -488,6 +626,7 @@ export default function Home() {
         if (rec && rec.state !== "inactive") rec.stop();
       }, MAX_SECONDS * 1000);
     } catch (err) {
+      stopMeter();
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       setStep("ready");
@@ -497,6 +636,7 @@ export default function Home() {
 
   function stopRecording() {
     clearTimers();
+    stopMeter();
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
   }
@@ -514,7 +654,6 @@ export default function Home() {
     setLostIndices(report.indices);
     if (report.lost.length === 0) {
       levelBufferRef.current = originalRef.current;
-      setMuffledLabels([]);
       setAllClear(true);
       return;
     }
@@ -523,17 +662,11 @@ export default function Home() {
     const buffer = ctx.createBuffer(1, out.length, sampleRate);
     buffer.copyToChannel(out, 0);
     levelBufferRef.current = buffer;
-    setMuffledLabels(
-      report.lost.map(
-        (l: { word: string; level: number | null }) =>
-          `${l.word.replace(/[^A-Za-z']/g, "")} (${l.level === null ? "not in list" : LEVEL_NAMES[l.level - 1]})`,
-      ),
-    );
     setAllClear(false);
   }
 
   function selectLevel(next: LevelKey) {
-    if (step !== "result" || next === level || words.length === 0) return;
+    if (savedId || step !== "result" || next === level || words.length === 0) return;
     const prevLost = lostIndices;
     const newLost = lostWordsAtLevel(words, next, englishRef.current).indices;
     clearFix();
@@ -559,6 +692,7 @@ export default function Home() {
 
   async function finishRecording() {
     clearTimers();
+    stopMeter();
     setStep("working");
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -758,6 +892,11 @@ export default function Home() {
   async function runFixIt() {
     if (step !== "result" || words.length === 0) return;
     stopPlayback();
+    if (savedId) {
+      // Saved example: the fix is pre-written and checked by the word list.
+      setFixState("done");
+      return;
+    }
     clearFixedRecording();
     const token = ++fixTokenRef.current;
     setFixState("loading");
@@ -825,7 +964,6 @@ export default function Home() {
     setFixedLostIndices(report.indices);
     if (report.lost.length === 0) {
       fixedLevelBufferRef.current = fixedOriginalRef.current;
-      setFixedMuffledLabels([]);
       return;
     }
     const windows = muffleWindows(nextWords, report.indices, mono.length / sampleRate);
@@ -833,12 +971,6 @@ export default function Home() {
     const buffer = ctx.createBuffer(1, out.length, sampleRate);
     buffer.copyToChannel(out, 0);
     fixedLevelBufferRef.current = buffer;
-    setFixedMuffledLabels(
-      report.lost.map(
-        (l: { word: string; level: number | null }) =>
-          `${l.word.replace(/[^A-Za-z']/g, "")} (${l.level === null ? "not in list" : LEVEL_NAMES[l.level - 1]})`,
-      ),
-    );
   }
 
   async function startFixedRecording() {
@@ -874,6 +1006,7 @@ export default function Home() {
         return;
       }
       fixedStreamRef.current = stream;
+      startMeter(stream);
       const mimeType = pickMimeType();
       fixedMimeRef.current = mimeType;
       let recorder: MediaRecorder;
@@ -903,6 +1036,7 @@ export default function Home() {
         if (rec && rec.state !== "inactive") rec.stop();
       }, MAX_SECONDS * 1000);
     } catch (err) {
+      stopMeter();
       if (token !== fixedTokenRef.current) return;
       fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
       fixedStreamRef.current = null;
@@ -913,12 +1047,14 @@ export default function Home() {
 
   function stopFixedRecording() {
     stopFixedTimers();
+    stopMeter();
     const recorder = fixedRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
   }
 
   async function finishFixedRecording(token: number) {
     stopFixedTimers();
+    stopMeter();
     setFixedStep("working");
     fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
     fixedStreamRef.current = null;
@@ -1103,7 +1239,9 @@ export default function Home() {
       : step === "recording"
         ? `Recording… ${elapsed.toFixed(1)}s / ${MAX_SECONDS}s`
         : step === "working"
-          ? "Working… turning your recording into text."
+          ? exampleLoading
+            ? "Loading the saved example…"
+            : "Working… turning your recording into text."
           : playing
             ? playingKind === "fixed"
               ? "Playing your new sentence…"
@@ -1184,6 +1322,17 @@ export default function Home() {
         <p className="say-it-sentence">{currentOption.suggestion}</p>
         {fixedStep === "recording" ? (
           <>
+            <div className="meter-block">
+              <p className="label">Sound level</p>
+              <div className="meter" role="img" aria-label="Live sound level">
+                <div className="meter-fill" ref={levelBarRef} />
+              </div>
+            </div>
+            {micQuiet && (
+              <p className="quiet-note" role="status">
+                Move closer to the microphone
+              </p>
+            )}
             <p className="timer" aria-live="polite">
               Recording… {fixedElapsed.toFixed(1)}s / {MAX_SECONDS}s
             </p>
@@ -1223,62 +1372,43 @@ export default function Home() {
             <button
               type="button"
               className="ghost"
-              aria-expanded={exampleOpen}
-              onClick={openExample}
+              onClick={() => void openSavedExample("stomach")}
             >
-              {exampleOpen && examplePlaying === "beginner" ? "Stop example" : "Hear an example"}
+              Hear an example
             </button>
           </div>
           {error && (
             <div className="message" role="alert">
               <p>{error}</p>
               <p>
-                <button type="button" className="link-btn" onClick={openExample}>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void openSavedExample("stomach")}
+                >
                   Hear the saved example instead
                 </button>
               </p>
             </div>
           )}
           {note && <p className="small">{note}</p>}
-          {exampleOpen && (
-            <div className="example">
-              <p className="label">Saved example</p>
-              <p className="example-sentence">
-                Could you <span className="word blurred">grab</span> the{" "}
-                <span className="word blurred">scissors</span> from the{" "}
-                <span className="word blurred">drawer</span> and cut along the{" "}
-                <span className="word blurred">dotted</span> line?
-              </p>
-              <p className="small">This simulates how a beginner may hear it.</p>
-              <div className="controls">
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => playExample("beginner")}
-                >
-                  {examplePlaying === "beginner" ? "Pause beginner" : "Play beginner"}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => playExample("original")}
-                >
-                  {examplePlaying === "original" ? "Pause original" : "Play original"}
-                </button>
-              </div>
-              <audio
-                ref={exampleAudioRef}
-                preload="none"
-                onEnded={() => setExamplePlaying(null)}
-              />
-            </div>
-          )}
         </section>
       )}
 
       {step === "recording" && (
         <section className="screen stage-prompt">
           <p className="prompt">Say something you would tell your class.</p>
+          <div className="meter-block">
+            <p className="label">Sound level</p>
+            <div className="meter" role="img" aria-label="Live sound level">
+              <div className="meter-fill" ref={levelBarRef} />
+            </div>
+          </div>
+          {micQuiet && (
+            <p className="quiet-note" role="status">
+              Move closer to the microphone
+            </p>
+          )}
           <p className="timer" aria-live="polite">
             Recording… {elapsed.toFixed(1)}s / {MAX_SECONDS}s
           </p>
@@ -1292,7 +1422,9 @@ export default function Home() {
       {step === "working" && (
         <section className="screen working">
           <p className="working-text" aria-live="polite">
-            Turning your recording into text…
+            {exampleLoading
+              ? "Loading the saved example…"
+              : "Turning your recording into text…"}
           </p>
         </section>
       )}
@@ -1300,7 +1432,9 @@ export default function Home() {
       {showHear && (
         <section className="screen hear">
           <p className="eyebrow">
-            Hear it · {levelLabel(level)}
+            {savedId
+              ? `Saved example · ${levelLabel(level)}`
+              : `Hear it · ${levelLabel(level)}`}
           </p>
           <div className="words">
             {words.map((w, i) => {
@@ -1310,6 +1444,13 @@ export default function Home() {
               if (speakingIndex === i) cls.push("speaking");
               if (returnedIndices.includes(i)) cls.push("returned");
               if (w.name) cls.push("name");
+              if (savedId) {
+                return (
+                  <span key={`${w.word}-${i}`} className={cls.join(" ")}>
+                    {w.word}
+                  </span>
+                );
+              }
               return editing === i ? (
                 <form
                   key={`edit-${i}`}
@@ -1376,11 +1517,8 @@ export default function Home() {
           </div>
 
           <p className="sim-note">
-            This simulates how a learner at {levelLabel(level)} may hear you.
+            {missingLine(level, lostIndices.length, words.length)}
           </p>
-          {muffledLabels.length > 0 && (
-            <p className="small">Muffled at {levelLabel(level)}: {muffledLabels.join(", ")}</p>
-          )}
           {returnedIndices.length > 0 && (
             <p className="small">
               Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
@@ -1389,27 +1527,29 @@ export default function Home() {
           {allClear && (
             <div className="clear-block">
               <p>Nice and clear! Nothing is muffled at this level.</p>
-              {isLocal && (
+              {level === 1 && (
                 <p className="small">
-                  Try a harder one: {TEST_SENTENCES.slice(0, 3).map((t) => t.sentence).join(" / ")}
+                  Try a harder one: {TEST_SENTENCES[0].sentence}
                 </p>
               )}
             </div>
           )}
 
-          <div className="levels" role="group" aria-label="Learner level">
-            {LEVEL_BUTTONS.map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className="level"
-                aria-pressed={level === b.key}
-                onClick={() => selectLevel(b.key)}
-              >
-                {b.label}
-              </button>
-            ))}
-          </div>
+          {!savedId && (
+            <div className="levels" role="group" aria-label="Learner level">
+              {LEVEL_BUTTONS.map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className="level"
+                  aria-pressed={level === b.key}
+                  onClick={() => selectLevel(b.key)}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="controls">
             {lostIndices.length > 0 ? (
@@ -1445,16 +1585,22 @@ export default function Home() {
             >
               Play original
             </button>
-            <button type="button" className="ghost" onClick={() => void startRecording()}>
-              Record again
-            </button>
+            {!savedId && (
+              <button type="button" className="ghost" onClick={() => void startRecording()}>
+                Record again
+              </button>
+            )}
           </div>
         </section>
       )}
 
       {showFix && (
         <section className="screen fix">
-          <p className="eyebrow">Fix it · {levelLabel(level)}</p>
+          <p className="eyebrow">
+            {savedId
+              ? `Saved example · Fix it · ${levelLabel(level)}`
+              : `Fix it · ${levelLabel(level)}`}
+          </p>
           <p className="sentence old-sentence">{words.map((w) => w.word).join(" ")}</p>
 
           {fixState === "loading" && (
@@ -1476,7 +1622,7 @@ export default function Home() {
                 <button type="button" className="primary" onClick={() => void runFixIt()}>
                   Try again
                 </button>
-                <button type="button" className="ghost" onClick={clearFix}>
+                <button type="button" className="ghost" onClick={() => clearFix()}>
                   Back
                 </button>
               </div>
@@ -1518,13 +1664,26 @@ export default function Home() {
                 </div>
               )}
               <div className="controls">
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => void startFixedRecording()}
-                >
-                  Now say it yourself
-                </button>
+                {savedId ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      stopPlayback();
+                      setFixedStep("result");
+                    }}
+                  >
+                    Hear the new version
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => void startFixedRecording()}
+                  >
+                    Now say it yourself
+                  </button>
+                )}
                 {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
                   <button
                     type="button"
@@ -1538,7 +1697,7 @@ export default function Home() {
                     Another version
                   </button>
                 )}
-                <button type="button" className="ghost" onClick={clearFix}>
+                <button type="button" className="ghost" onClick={() => clearFix()}>
                   Back
                 </button>
               </div>
@@ -1549,47 +1708,49 @@ export default function Home() {
 
       {showCompare && (
         <section className="screen compare">
-          <p className="eyebrow">Compare · {levelLabel(level)}</p>
-          <p className="stat big">
-            {lostIndices.length} {lostIndices.length === 1 ? "word" : "words"} lost →{" "}
-            {fixedLostIndices.length}
+          <p className="eyebrow">
+            {savedId
+              ? `Saved example · Compare · ${levelLabel(level)}`
+              : `Compare · ${levelLabel(level)}`}
           </p>
           <div className="compare-block">
-            <p className="label">Before</p>
-            <p className={`sentence before-sentence${compareSharp ? " sharp" : ""}`}>
-              {words.map((w, i) => {
-                const cls = ["word", "fixed-word"];
-                if (lostIndices.includes(i)) cls.push("lost", "blurred");
-                return (
-                  <Fragment key={`${w.word}-${i}`}>
-                    <span className={cls.join(" ")}>{w.word}</span>{" "}
-                  </Fragment>
-                );
-              })}
-            </p>
-            <p className="label">Now</p>
-            <p className="sentence after-sentence">
-              {fixedWords.map((w, i) => {
-                const cls = ["word", "fixed-word"];
-                if (fixedLostIndices.includes(i)) cls.push("lost");
-                if (fixedBlurredNow.includes(i)) cls.push("blurred");
-                return (
-                  <Fragment key={`${w.word}-${i}`}>
-                    <span className={cls.join(" ")}>{w.word}</span>{" "}
-                  </Fragment>
-                );
-              })}
-            </p>
+            <div className="compare-part before-part">
+              <p className="label">Before</p>
+              <p className={`sentence before-sentence${compareSharp ? " sharp" : ""}`}>
+                {words.map((w, i) => {
+                  const cls = ["word", "fixed-word"];
+                  if (lostIndices.includes(i)) cls.push("lost", "blurred");
+                  return (
+                    <Fragment key={`${w.word}-${i}`}>
+                      <span className={cls.join(" ")}>{w.word}</span>{" "}
+                    </Fragment>
+                  );
+                })}
+              </p>
+            </div>
+            <div className="compare-part after-part">
+              <p className="label">Now</p>
+              <p className="sentence after-sentence">
+                {fixedWords.map((w, i) => {
+                  const cls = ["word", "fixed-word"];
+                  if (fixedLostIndices.includes(i)) cls.push("lost");
+                  if (fixedBlurredNow.includes(i)) cls.push("blurred");
+                  return (
+                    <Fragment key={`${w.word}-${i}`}>
+                      <span className={cls.join(" ")}>{w.word}</span>{" "}
+                    </Fragment>
+                  );
+                })}
+              </p>
+            </div>
           </div>
-          {fixedMuffledLabels.length > 0 ? (
-            <p className="small">
-              Muffled at {levelLabel(level)}: {fixedMuffledLabels.join(", ")}
-            </p>
-          ) : (
-            <p className="small">Nothing is muffled at this level.</p>
-          )}
-          <p className="small">
-            {compareText(lostIndices.length, fixedLostIndices.length, allShown)}
+          <p className="result-line">
+            {compareLine(
+              lostIndices.length,
+              fixedLostIndices.length,
+              fixedLostIndices.map((i) => fixedWords[i].word),
+              allShown,
+            )}
           </p>
           {fixedNote && <p className="small">{fixedNote}</p>}
           {fixedError && (
@@ -1605,19 +1766,46 @@ export default function Home() {
                   ? "Playing new sentence…"
                   : "Hear both"}
             </button>
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => void startFixedRecording()}
-            >
-              Say it again
-            </button>
-            <button type="button" className="ghost" onClick={clearFix}>
-              Change level
-            </button>
-            <button type="button" className="ghost" onClick={() => void startRecording()}>
-              Start over
-            </button>
+            {savedId ? (
+              <>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void openSavedExample(nextSavedExample())}
+                >
+                  {nextSavedExample() === "scissors"
+                    ? "Try the scissors example"
+                    : "Try the stomach ache example"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void startRecording()}
+                >
+                  Record your own
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void startFixedRecording()}
+                >
+                  Say it again
+                </button>
+                <button type="button" className="ghost" onClick={() => clearFix()}>
+                  Change level
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void startRecording()}
+                >
+                  Start over
+                </button>
+              </>
+            )}
           </div>
         </section>
       )}

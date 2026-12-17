@@ -44,6 +44,16 @@ New features, changing how levels, blur or Fix it work, share clip export (ticke
 - **Accessibility:** phone-first layout, min 44–48 px tap areas, yellow focus outline, keyboard-operable buttons/forms, `prefers-reduced-motion` turns off transitions/animations, no sideways scrolling at 390 px or 1440 px.
 - **Screenshots:** `docs/screenshots/` has every step at phone (390×844) and laptop (1440×900), captured through the real flow in headless Chromium with mocked transcribe/fix responses.
 
+## Second pass (17 Dec 2026)
+
+- **Saved examples:** "Hear an example" now walks the whole journey with saved audio and no API calls: stomach ache first, scissors second, both labeled "Saved example", skipping the recording step. Three public clips made from `.voice-test/examples/` (Scribe run once, loudnorm I=-16, metadata stripped); original + beginner clips decoded in the browser. Fix it uses a saved suggestion checked by the word list (hints: point to your stomach / hold up the scissors).
+- **Hear it:** one line, "A beginner may miss 4 of these 14 words." Level codes like (B1) removed from main screens.
+- **Nice and clear:** one harder sentence shown only when nothing is lost at Beginner.
+- **Compare:** result said once in one closing line ("Only 'stomach' is left, and you're pointing to it."), Before smaller and dimmer, Now the largest text, normal word spacing, more space between them.
+- **Laptop:** all text ≥ 16 px, sentence much larger, yellow highlight jumps word to word with no transition.
+- **Recording:** live sound-level bar with "Sound level" label; after 1.5 s very quiet, "Move closer to the microphone".
+- **Screenshots:** `docs/screenshots/` refreshed (11 phone + 11 laptop) through the real flow; no horizontal overflow, no laptop text under 16 px, zero API calls during the saved-example journey.
+
 ## Handoff (17 Dec 2026, ticket done)
 
 - **Done:** final look and copy across all states; About page; self-hosted font; screenshots saved.

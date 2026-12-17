@@ -121,10 +121,9 @@ The model suggests and the word list decides. Never show a fix as "clear" if the
 - Session state: the live-session count lives in localStorage (two live sessions per browser).
 - Simple per-visitor limits on ElevenLabs and Fireworks calls (transcriptions and Fix-it requests).
 - Recording caps at 15 seconds, with a gentle "keep it to one instruction" note.
-- Saved examples: three sentences, pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples. Every fixed version passes the same word-level check or shows a hint.
-  1. "Could you grab the scissors from the drawer and cut along the dotted line?"
-  2. "Skim the passage, then jot down the gist in your own words."
-  3. "Swap worksheets with your neighbour and underline anything that looks odd."
+- Saved examples: two journeys behind "Hear an example" (stomach ache first, scissors second), pre-recorded and pre-muffled at Beginner ahead of time, no microphone or API calls, labeled as saved examples. Each walks hear it → fix it → compare and skips the recording step. Every fixed version passes the same word-level check or shows a hint.
+  1. "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." → "Srinivas is late to class because his stomach hurts. He needs to see the doctor and get medicine." (hint: point to your stomach)
+  2. "Could you grab the scissors from the drawer and cut along the dotted line?" → "Take the scissors, cut on this line." (hint: hold up the scissors)
 
 ### Share clip
 

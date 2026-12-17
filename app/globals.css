@@ -55,6 +55,10 @@ button {
   cursor: pointer;
 }
 
+small {
+  font-size: 1rem;
+}
+
 a {
   color: var(--yellow);
   text-underline-offset: 0.15em;
@@ -128,7 +132,7 @@ a {
   padding-top: 1.75rem;
   text-align: center;
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 1rem;
 }
 
 .foot p {
@@ -142,7 +146,7 @@ a {
 .local {
   margin-top: 1.25rem;
   text-align: left;
-  font-size: 0.9rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 
@@ -180,7 +184,7 @@ a {
 .eyebrow,
 .label {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 1rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -189,13 +193,14 @@ a {
 
 .small {
   margin: 0;
-  font-size: 0.98rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 
 .sim-note {
   margin: 0;
-  font-size: 1rem;
+  font-size: clamp(1.05rem, 3.4vw, 1.35rem);
+  font-weight: 700;
   color: var(--ink);
 }
 
@@ -315,6 +320,38 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.meter-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.meter {
+  width: min(22rem, 80vw);
+  height: 1rem;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--board-deep);
+}
+
+.meter-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--yellow);
+  transform-origin: left center;
+  transform: scaleX(0.03);
+  transition: transform 60ms linear;
+}
+
+.quiet-note {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--yellow);
+}
+
 .working-text {
   margin: 0;
   padding: 0 0.5rem;
@@ -343,7 +380,7 @@ a {
   line-height: 1.28;
   padding: 0.06em 0.1em;
   border-radius: 0.2em;
-  transition: filter 200ms ease, background-color 120ms ease, color 120ms ease;
+  transition: filter 200ms ease;
 }
 
 .word.fixed-word {
@@ -366,6 +403,7 @@ a {
   background: var(--yellow);
   color: var(--yellow-ink);
   text-decoration-color: var(--yellow-ink);
+  transition: none;
 }
 
 .word.blurred {
@@ -409,13 +447,13 @@ a {
   border-radius: 999px;
   padding: 0.45rem 0.95rem;
   min-height: 2.75rem;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 700;
 }
 
 .word-edit-hint {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 
@@ -435,7 +473,7 @@ a {
   border-radius: 999px;
   padding: 0.5rem 0.6rem;
   min-height: 2.9rem;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 700;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -510,46 +548,45 @@ a {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.35rem;
+  gap: 1.75rem;
   width: 100%;
 }
 
+.compare-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.sentence .word {
+  padding: 0.02em 0;
+}
+
 .before-sentence .word {
-  font-size: clamp(1.3rem, 4.4vw, 2.1rem);
+  font-size: clamp(1.15rem, 3.6vw, 1.55rem);
   color: var(--muted);
+  opacity: 0.8;
 }
 
 .before-sentence.sharp .word.blurred {
   filter: blur(0);
   color: var(--ink);
+  opacity: 1;
 }
 
 .after-sentence .word {
-  font-size: clamp(1.7rem, 5.8vw, 2.9rem);
+  font-size: clamp(2rem, 7vw, 4.4rem);
+  line-height: 1.16;
 }
 
-/* Example */
-
-.example {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 1rem;
-  max-width: 34rem;
-}
-
-.example-sentence {
+.result-line {
   margin: 0;
-  font-size: clamp(1.35rem, 4.6vw, 2rem);
-  line-height: 1.35;
+  max-width: 46rem;
+  font-size: clamp(1.25rem, 4vw, 1.6rem);
   font-weight: 700;
-}
-
-.example-sentence .word {
-  font-size: inherit;
-  padding: 0 0.04em;
-  cursor: default;
+  text-wrap: balance;
 }
 
 /* Messages */
@@ -599,17 +636,39 @@ a {
 
 @media (min-width: 720px) {
   .app {
+    max-width: 64rem;
     padding: 1.5rem 2rem 2rem;
   }
 
   .screen {
-    gap: 1.4rem;
+    gap: 1.5rem;
     padding: 2.25rem 0 2.5rem;
   }
 
   .actions-row,
   .controls {
     gap: 0.9rem;
+  }
+
+  /* The sentence fills the laptop screen. */
+  .word {
+    font-size: clamp(2.75rem, 5.4vw, 4.75rem);
+  }
+
+  .suggestion {
+    font-size: clamp(2.4rem, 4.8vw, 4.2rem);
+  }
+
+  .before-sentence .word {
+    font-size: clamp(1.25rem, 2vw, 1.75rem);
+  }
+
+  .after-sentence .word {
+    font-size: clamp(2.5rem, 4vw, 3.5rem);
+  }
+
+  .compare-block {
+    gap: 2rem;
   }
 }
 
