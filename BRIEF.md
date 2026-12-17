@@ -76,7 +76,7 @@ API keys stay on the server (Vercel environment). Never send them to the browser
 - A word is **lost** if its level is above the chosen learner level.
 - Compare base forms as well as the written form, so "dotted" and "ends" are handled. Use the lowest level found.
 - Some headwords in the list hold several spellings split by `/`. Split them.
-- Names and numbers are never lost.
+- Names and numbers are never lost. A word at the start of a sentence that is in neither the CEFR-J list nor the English word list (SCOWL, lowercase words only, loaded on demand) is treated as a name ("Srinivas is late to class"). A word missing from CEFR-J that is a normal English word (worksheet, skim, jot, swap, erase) still counts as lost. The teacher can also tap any word and choose "This is a name" to mark it as a name (never lost at any level); tapping again offers "Not a name".
 - A word missing from the list counts as lost. The allow-list holds only modern words that beginners now know but the CEFR-J 1.5 list (built for 2018 course books) marks as hard or omits, shown wrong by the ticket 03 test run (16 Dec 2026): **laptop** (B2 in the list), **app** (missing), **website** (A2), **online** (A2), **wifi** (missing). Their plurals resolve through base forms. email, internet and okay are already A1 in the list, so they are not on it. Add a word only if a real test shows that marking it lost is clearly wrong.
 - **Known gap:** knowing "hand" and "in" does not mean knowing "hand in". Do not try to solve this now. Say so in Limits.
 
@@ -88,7 +88,7 @@ Checked results, to use as test cases (these sentences are code test cases, not 
 | Take the scissors. Cut on this line. | loses scissors | loses nothing | loses nothing |
 | Hand in your worksheet before the bell. | loses worksheet (not in the list) | same | same |
 
-**Strong demo candidate** (live test, 17 Dec 2026): "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." Lost words at Beginner: stomach (A2), ache (B1), clinic (B1), tablet (B1). Note: the lookup also marks the sentence-initial name "Srinivas" lost (a name at the start of a sentence with no comma after it — the documented gap in ticket 03), so on the page five words are muffled unless the name has a comma or the gap is closed.
+**Strong demo candidate** (live test, 17 Dec 2026): "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." Lost words at Beginner: stomach (A2), ache (B1), clinic (B1), tablet (B1). The sentence-initial name "Srinivas" is not lost since the ticket 05 name rule (sentence-start word in neither CEFR-J nor the English word list), so four words are muffled.
 
 ### Voice: muffle the real recording (decided in ticket 00)
 

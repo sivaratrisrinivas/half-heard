@@ -90,9 +90,34 @@ audio {
 }
 
 .word-edit {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: flex-start;
+  width: 100%;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  padding: 0.35rem 0.5rem;
+}
+
+.word-edit-row {
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   align-items: center;
+}
+
+.word-edit-hint {
+  margin: 0;
+}
+
+.small-button {
+  font-size: 0.85rem;
+  padding: 0.2rem 0.5rem;
+}
+
+.word.name {
+  border-color: #555;
 }
 
 .word-edit input {

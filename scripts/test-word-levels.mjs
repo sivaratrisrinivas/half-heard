@@ -1,6 +1,11 @@
 // Ticket 03: word-level lookup tests and the 30-sentence check.
 // Run: node scripts/test-word-levels.mjs
-import { lostWordsAtLevel, LEVEL_NAMES, LEARNER_LEVELS } from "../lib/word-levels.mjs";
+import { lostWordsAtLevel as lookup, LEVEL_NAMES, LEARNER_LEVELS } from "../lib/word-levels.mjs";
+import { ENGLISH_WORDS } from "../lib/english-words.mjs";
+
+// The English word list (SCOWL) is passed in, as the page does.
+const ENGLISH = new Set(ENGLISH_WORDS.split(" "));
+const lostWordsAtLevel = (words, learnerLevel) => lookup(words, learnerLevel, ENGLISH);
 
 function toWords(sentence) {
   return sentence.split(/\s+/).filter(Boolean).map((word, i) => ({ word, start: i, end: i + 1 }));
@@ -57,6 +62,56 @@ check("vocative rule does not eat real words (no comma after first word)", lostW
 check("allow-list: laptop/laptops/app/apps/website/websites/online/wifi", lostWordsAtLevel(toWords("Close your laptops, use the app, check the website and the wifi, go online."), 1).lost.map((l) => l.word), []);
 check("allow-list applies at every level (laptop B2 overridden)", lostWordsAtLevel(toWords("laptops"), 3).lost.length, 0);
 check("allow-list not extended: erase and worksheets stay lost", lostWordsAtLevel(toWords("Erase the board and pass the worksheets."), 1).lost.map((l) => l.word), ["Erase", "pass", "worksheets."]);
+
+// --- sentence-start names (ticket 05) ---
+// A sentence-start word in neither CEFR-J nor the English word list is a name.
+for (const name of ["Srinivas", "Ravi", "Priya", "Aisha", "Wei"]) {
+  check(
+    `sentence-start name never lost: ${name}`,
+    lostWordsAtLevel(toWords(`${name} is late to class.`), 1).lost.map((l) => l.word),
+    [],
+  );
+}
+check(
+  "sentence-start name with possessive: Srinivas's",
+  lostWordsAtLevel(toWords("Srinivas's books are here."), 1).lost.map((l) => l.word),
+  [],
+);
+// Normal English words missing from CEFR-J must stay lost at Beginner.
+for (const [word, sentence] of [
+  ["Worksheet", "Worksheet first, then read the passage."],
+  ["Skim", "Skim the passage."],
+  ["Jot", "Jot the gist."],
+  ["Swap", "Swap books with a friend."],
+  ["Erase", "Erase the board."],
+]) {
+  const got = lostWordsAtLevel(toWords(sentence), 1).lost.map((l) => l.word.replace(/[^A-Za-z']/g, "").toLowerCase());
+  check(`normal English word stays lost at Beginner: ${word}`, got.includes(word.toLowerCase()), true);
+}
+check(
+  "sentence-start plural resolves through base form (Worksheets stays lost)",
+  lostWordsAtLevel(toWords("Worksheets are on the desk."), 1).lost.map((l) => l.word),
+  ["Worksheets"],
+);
+check(
+  "demo candidate: Srinivas not lost; stomach, ache, clinic, tablet lost",
+  lostWordsAtLevel(
+    toWords("Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet."),
+    1,
+  ).lost.map((l) => l.word.replace(/[^A-Za-z']/g, "")),
+  ["stomach", "ache", "clinic", "tablet"],
+);
+check(
+  "teacher-marked name (This is a name) is never lost",
+  lostWordsAtLevel(
+    [
+      { word: "Ravi", start: 0, end: 1, name: true },
+      { word: "worksheet", start: 1, end: 2 },
+    ],
+    1,
+  ).lost.map((l) => l.word),
+  ["worksheet"],
+);
 
 // --- saved examples (recorded in ticket 03) ---
 console.log("\nSaved examples:");

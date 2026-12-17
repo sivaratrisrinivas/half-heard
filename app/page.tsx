@@ -11,7 +11,7 @@ import { FIXTURE_AUDIO_URL, FIXTURE_WORDS } from "../lib/local-fixture";
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
 
-type Word = { word: string; start: number; end: number };
+type Word = { word: string; start: number; end: number; name?: boolean };
 type Step = "ready" | "recording" | "working" | "result";
 // 1 = Beginner (A1), 2 = Elementary (A2), 3 = Intermediate (B1).
 type LevelKey = 1 | 2 | 3;
@@ -31,6 +31,18 @@ const levelLabel = (lvl: LevelKey) => LEVEL_BUTTONS[lvl - 1].label;
 // second sound can never continue after a quick switch, a double play, a
 // word correction or a new recording.
 let playToken = 0;
+
+// The English word list (SCOWL, ~37k words) is loaded on demand as its
+// own chunk when a recording starts, so it never slows the first paint.
+let englishWordsPromise: Promise<Set<string>> | null = null;
+function loadEnglishWords() {
+  if (!englishWordsPromise) {
+    englishWordsPromise = import("../lib/english-words.mjs").then(
+      (m: { ENGLISH_WORDS: string }) => new Set(m.ENGLISH_WORDS.split(" ")),
+    );
+  }
+  return englishWordsPromise;
+}
 
 const MIC_BLOCKED =
   "The microphone is blocked. Allow microphone access for this site in your browser settings, then try again.";
@@ -138,6 +150,7 @@ export default function Home() {
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stoppedAtLimitRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+  const englishRef = useRef<Set<string> | null>(null);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
 
@@ -251,6 +264,7 @@ export default function Home() {
     monoRef.current = null;
     filteredRef.current = null;
     sampleRateRef.current = 0;
+    englishRef.current = null;
   }
 
   async function startRecording() {
@@ -260,6 +274,9 @@ export default function Home() {
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
     ensureCtx();
+    // Start fetching the English word list now, while the teacher speaks,
+    // so the sentence-start name check is ready when the result appears.
+    void loadEnglishWords().catch(() => {});
     if (isLocal && fixture) {
       setStep("working");
       await runFixture();
@@ -321,7 +338,7 @@ export default function Home() {
     const sampleRate = sampleRateRef.current;
     const ctx = ctxRef.current;
     if (!mono || !filtered || !sampleRate || !ctx || !originalRef.current) return;
-    const report = lostWordsAtLevel(nextWords, lvl);
+    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current);
     setLostIndices(report.indices);
     if (report.lost.length === 0) {
       levelBufferRef.current = originalRef.current;
@@ -346,7 +363,7 @@ export default function Home() {
   function selectLevel(next: LevelKey) {
     if (step !== "result" || next === level || words.length === 0) return;
     const prevLost = lostIndices;
-    const newLost = lostWordsAtLevel(words, next).indices;
+    const newLost = lostWordsAtLevel(words, next, englishRef.current).indices;
     setLevel(next);
     // Words lost at the previous level but not at this one came back.
     setReturnedIndices(prevLost.filter((i) => !newLost.includes(i)));
@@ -502,6 +519,13 @@ export default function Home() {
     const filtered = filteredBuffer.getChannelData(0);
     filteredRef.current = filtered;
 
+    // The English word list was kicked off when recording started.
+    try {
+      englishRef.current = await loadEnglishWords();
+    } catch {
+      englishRef.current = null; // name check falls back to the old rule
+    }
+
     // Beginner (A1) is chosen first; the level buttons switch after that.
     renderLevel(nextWords, 1);
     setStep("result");
@@ -512,6 +536,21 @@ export default function Home() {
     if (step !== "result") return;
     setEditing(index);
     setEditText(words[index].word);
+  }
+
+  // The teacher says this word is a name: never lost at any level. Tapping
+  // it again offers "Not a name" to undo.
+  function markAsName() {
+    if (editing === null) return;
+    const next = words.map((w, i) =>
+      i === editing ? { ...w, name: w.name ? undefined : true } : w,
+    );
+    stopPlayback();
+    setWords(next);
+    setReturnedIndices([]);
+    setEditing(null);
+    setEditText("");
+    renderLevel(next, level);
   }
 
   function saveEdit() {
@@ -657,6 +696,7 @@ export default function Home() {
               if (blurredNow.includes(i)) cls.push("blurred");
               if (speakingIndex === i) cls.push("speaking");
               if (returnedIndices.includes(i)) cls.push("returned");
+              if (w.name) cls.push("name");
               return editing === i ? (
                 <form
                   key={`edit-${i}`}
@@ -666,27 +706,49 @@ export default function Home() {
                     saveEdit();
                   }}
                 >
-                  <input
-                    aria-label={`Correct word ${i + 1}`}
-                    value={editText}
-                    onChange={(e) => setEditText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
+                  <div className="word-edit-row">
+                    <input
+                      aria-label={`Correct word ${i + 1}`}
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setEditing(null);
+                          setEditText("");
+                        }
+                      }}
+                      autoFocus
+                    />
+                    <button type="submit">Save</button>
+                    <button type="button" onClick={markAsName}>
+                      {w.name ? "Not a name" : "This is a name"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setEditing(null);
                         setEditText("");
-                      }
-                    }}
-                    autoFocus
-                  />
-                  <button type="submit">Save</button>
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <p className="word-edit-hint">
+                    <small>
+                      Did we mishear you? Fix the text here. Your recording
+                      stays the same.
+                    </small>
+                  </p>
                   <button
                     type="button"
+                    className="small-button"
                     onClick={() => {
                       setEditing(null);
                       setEditText("");
+                      void startRecording();
                     }}
                   >
-                    Cancel
+                    Said it differently? Record again
                   </button>
                 </form>
               ) : (
@@ -694,6 +756,7 @@ export default function Home() {
                   key={`${w.word}-${i}`}
                   type="button"
                   className={cls.join(" ")}
+                  title={w.name ? "Name — never muffled" : undefined}
                   onClick={() => startEdit(i)}
                 >
                   {w.word}
@@ -759,6 +822,10 @@ export default function Home() {
           Word levels: CEFR-J Wordlist Version 1.5, compiled by Yukio Tono,
           Tokyo University of Foreign Studies. Free for research and
           commercial use with citation.
+          <br />
+          English word check: SCOWL (Spell Checker Oriented Word Lists),
+          Copyright 2000&ndash;2018 Kevin Atkinson, used under its
+          permissive licence.
         </small>
       </footer>
     </main>
