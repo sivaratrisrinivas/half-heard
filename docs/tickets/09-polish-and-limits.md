@@ -1,4 +1,4 @@
-# 08 — Polish and limits
+# 09 — Polish and limits
 
 Status: todo
 Time limit: 4 hours
@@ -13,6 +13,7 @@ The whole demo path runs 10 times in a row, with every failure written down.
 ## Checklist (test by hand)
 
 - [ ] Loading states and error messages on every waiting step
+- [ ] iPhone Safari tested on the live page: record, hear the beginner version, correct a word, and play the saved example after a tap (Android Chrome passed 17 Dec 2026)
 - [ ] Simple per-visitor limits on ElevenLabs and Fireworks calls are enforced, with a polite message when hit
 - [ ] Two live sessions per browser (count in localStorage), then a polite message
 - [ ] The privacy note states exactly what happens to the recording: it goes to our server and to ElevenLabs to be turned into text, is held in memory for one request only, and is never stored by us — never promise more than the code does. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026), so the note must not promise deletion times or "never stored" on their side

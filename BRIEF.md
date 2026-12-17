@@ -149,9 +149,10 @@ Tickets live in `docs/tickets/`, one file each. Build one at a time, in order. E
 | 4 | **04 Hear it** | A stranger records a sentence and hears the muffled beginner version; the recording is not stored | 6 h |
 | 5 | **05 Levels and blur** | Three level buttons, blur in time with the audio; switching levels never replays stale audio | 2 h |
 | 6 | **06 Fix it** | Simpler sentence, code check, hints; record the fixed sentence and hear it muffled; 20 different sentences each give a passing fix or a clear hint | 4 h |
-| 7 | **07 Share clip** | Before-and-after file; the clip plays on X and on a phone | 3 h |
-| 8 | **08 Polish and limits** | Loading states, error messages, per-visitor limits, privacy note; the whole demo path runs 10 times, every failure written down | 4 h |
-| 9 | **09 Package** | README, write-up, video, usage proof; every submission item ready | Sunday |
+| 7 | **07 Design** | Final look for the page on laptop and phone; the share clip uses this look | 4 h |
+| 8 | **08 Share clip** | Before-and-after file; the clip plays on X and on a phone | 3 h |
+| 9 | **09 Polish and limits** | Loading states, error messages, per-visitor limits, privacy note; the whole demo path runs 10 times, every failure written down | 4 h |
+| 10 | **10 Package** | README, write-up, video, usage proof; every submission item ready | Sunday |
 
 If time runs short, cut in this order: dog mode, the share clip, the Intermediate button.
 

@@ -21,4 +21,4 @@ You can switch between all three levels on a recorded sentence, the blur follows
 
 ## Out of scope
 
-Fix it, share clip, saved-example flows (ticket 08).
+Fix it, share clip, saved-example flows (ticket 09).

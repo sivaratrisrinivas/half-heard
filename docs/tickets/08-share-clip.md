@@ -1,10 +1,10 @@
-# 07 — Share clip
+# 08 — Share clip
 
 Status: todo
 Time limit: 3 hours, hard stop. If MP4 export is not working by then, stop; Srinivas screen-records clips for X.
-Depends on: 05 (levels and blur), 06 (the fixed version)
+Depends on: 05 (levels and blur), 06 (the fixed version), 07 (final look)
 
-A short before-and-after file the teacher can post.
+A short before-and-after file the teacher can post, using the final look from ticket 07.
 
 ## Done when
 
