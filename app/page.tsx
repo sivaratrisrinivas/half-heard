@@ -13,6 +13,12 @@ import {
   SAVED_EXAMPLE_ORDER,
   type SavedExampleId,
 } from "../lib/saved-examples";
+import {
+  canStartBeforeSession,
+  countBeforeSuccess,
+  readLiveSessions,
+  resetLiveSessions,
+} from "../lib/sessions.mjs";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
@@ -204,10 +210,15 @@ export default function Home() {
   const [playTime, setPlayTime] = useState(0);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
-  const [fixState, setFixState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [fixState, setFixState] = useState<"idle" | "loading" | "done" | "own">("idle");
   const [fixResult, setFixResult] = useState<FixResult | null>(null);
   const [fixOptionIndex, setFixOptionIndex] = useState(0);
-  const [fixError, setFixError] = useState("");
+  const [ownText, setOwnText] = useState("");
+  const [ownLost, setOwnLost] = useState<string[]>([]);
+  const [sessionBlocked, setSessionBlocked] = useState(false);
+  const [sessionsUsed, setSessionsUsed] = useState(() =>
+    typeof window === "undefined" ? 0 : readLiveSessions(window.localStorage),
+  );
   const [fixedStep, setFixedStep] = useState<"idle" | "recording" | "working" | "result">("idle");
   const [fixedElapsed, setFixedElapsed] = useState(0);
   const [fixedWords, setFixedWords] = useState<Word[]>([]);
@@ -255,6 +266,7 @@ export default function Home() {
   const meterRafRef = useRef<number | null>(null);
   const meterSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const quietSinceRef = useRef<number | null>(null);
+  const journeyCountedRef = useRef(false);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
 
@@ -478,7 +490,10 @@ export default function Home() {
       });
       setFixOptionIndex(0);
       setFixState("idle");
-      setFixError("");
+      setOwnText("");
+      setOwnLost([]);
+      setSessionBlocked(false);
+      journeyCountedRef.current = false;
       setFixedStep("idle");
       setFixedError("");
       setFixedNote("");
@@ -565,7 +580,8 @@ export default function Home() {
     fixTokenRef.current++;
     stopPlayback();
     setFixState("idle");
-    setFixError("");
+    setOwnText("");
+    setOwnLost([]);
     if (savedId && !force) return;
     setFixResult(null);
     setFixOptionIndex(0);
@@ -596,6 +612,21 @@ export default function Home() {
     setError("");
     setNote("");
     stopMeter();
+    const used = readLiveSessions(window.localStorage);
+    setSessionsUsed(used);
+    if (
+      !canStartBeforeSession({
+        isLocal,
+        journeyCounted: journeyCountedRef.current,
+        used,
+      })
+    ) {
+      resetResult();
+      setStep("ready");
+      setSessionBlocked(true);
+      return;
+    }
+    setSessionBlocked(false);
     resetResult();
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
@@ -798,7 +829,12 @@ export default function Home() {
         setStep("ready");
         return;
       }
-      let json: { text?: string; words?: Word[]; error?: string } = {};
+      let json: {
+        text?: string;
+        words?: Word[];
+        error?: string;
+        fallback?: string;
+      } = {};
       try {
         json = await res.json();
       } catch {
@@ -807,6 +843,11 @@ export default function Home() {
       if (!res.ok) {
         if (res.status === 413 || res.status === 400) {
           setError(String(json.error ?? "").includes("15") ? TOO_LONG : UNREADABLE);
+        } else if (
+          json.fallback === "saved-examples" &&
+          typeof json.error === "string"
+        ) {
+          setError(json.error);
         } else {
           setError(SERVICE_FAILED);
         }
@@ -819,6 +860,16 @@ export default function Home() {
         setStep("ready");
         return;
       }
+      // A live session is counted only here: the new "before" recording was
+      // transcribed successfully. Redoing the same step, silence and errors
+      // never count, and the "after" recording is never blocked.
+      const counted = countBeforeSuccess({
+        isLocal,
+        journeyCounted: journeyCountedRef.current,
+        storage: window.localStorage,
+      });
+      journeyCountedRef.current = counted.journeyCounted;
+      setSessionsUsed(counted.used);
     }
     setWords(nextWords);
 
@@ -919,7 +970,8 @@ export default function Home() {
     setFixState("loading");
     setFixResult(null);
     setFixOptionIndex(0);
-    setFixError("");
+    setOwnText("");
+    setOwnLost([]);
     const sentence = words
       .map((w) => w.word)
       .join(" ")
@@ -947,12 +999,11 @@ export default function Home() {
       }
       if (token !== fixTokenRef.current) return;
       if (!res.ok || typeof json.suggestion !== "string") {
-        setFixState("error");
-        setFixError(
-          typeof json.error === "string"
-            ? json.error
-            : "Fix it isn't working right now. Please try again in a moment.",
-        );
+        // Fix it failed or is capped: keep the teacher's result on screen
+        // and let them write their own simpler sentence.
+        setFixState("own");
+        setOwnText("");
+        setOwnLost([]);
         return;
       }
       setFixResult(json as FixResult);
@@ -960,12 +1011,9 @@ export default function Home() {
       setFixState("done");
     } catch {
       if (token !== fixTokenRef.current) return;
-      setFixState("error");
-      setFixError(
-        typeof navigator !== "undefined" && navigator.onLine === false
-          ? NO_INTERNET
-          : "Fix it took too long or isn't responding. Please try again in a moment.",
-      );
+      setFixState("own");
+      setOwnText("");
+      setOwnLost([]);
     } finally {
       clearTimeout(timer);
     }
@@ -990,8 +1038,40 @@ export default function Home() {
     fixedLevelBufferRef.current = buffer;
   }
 
-  async function startFixedRecording() {
-    if (fixState !== "done") return;
+  function updateOwnText(value: string) {
+    setOwnText(value);
+    const tokens = value.trim().split(/\s+/).filter(Boolean);
+    const report = lostWordsAtLevel(
+      tokens.map((word) => ({ word })),
+      level,
+      englishRef.current,
+    );
+    setOwnLost(report.lost.map((l: { word: string }) => l.word));
+  }
+
+  function startOwnRecording() {
+    const text = ownText.replace(/\s+/g, " ").trim();
+    if (!text) return;
+    const tokens = text.split(" ").map((word) => ({ word }));
+    const report = lostWordsAtLevel(tokens, level, englishRef.current);
+    const option: FixResult = {
+      suggestion: text,
+      hints: [],
+      lost: report.lost.map((l: { word: string; level: number | null }) => ({
+        word: l.word,
+        level: l.level,
+        levelName: null,
+      })),
+      unhintedLost: report.lost.map((l: { word: string }) => l.word),
+    };
+    setFixResult(option);
+    setFixOptionIndex(0);
+    setFixState("done");
+    void startFixedRecording(option);
+  }
+
+  async function startFixedRecording(override?: FixResult) {
+    if (!override && fixState !== "done") return;
     stopPlayback();
     clearFixedRecording();
     const token = fixedTokenRef.current;
@@ -1157,7 +1237,12 @@ export default function Home() {
         setFixedStep("idle");
         return;
       }
-      let json: { text?: string; words?: Word[]; error?: string } = {};
+      let json: {
+        text?: string;
+        words?: Word[];
+        error?: string;
+        fallback?: string;
+      } = {};
       try {
         json = await res.json();
       } catch {
@@ -1167,6 +1252,11 @@ export default function Home() {
       if (!res.ok) {
         if (res.status === 413 || res.status === 400) {
           setFixedError(String(json.error ?? "").includes("15") ? TOO_LONG : UNREADABLE);
+        } else if (
+          json.fallback === "saved-examples" &&
+          typeof json.error === "string"
+        ) {
+          setFixedError(json.error);
         } else {
           setFixedError(SERVICE_FAILED);
         }
@@ -1249,6 +1339,7 @@ export default function Home() {
   const allShown =
     fixedLostIndices.length > 0 &&
     fixedLostIndices.every((i) => hintNorms.has(normFixWord(fixedWords[i].word)));
+  const ownTokens = ownText.trim().split(/\s+/).filter(Boolean);
 
   const stepText =
     step === "ready"
@@ -1323,6 +1414,22 @@ export default function Home() {
               Use the saved example as the recording (local test mode)
             </label>
           </p>
+          <p>
+            <small>
+              Live sessions used in this browser: {sessionsUsed} of 2
+            </small>{" "}
+            <button
+              type="button"
+              className="small-button"
+              onClick={() => {
+                resetLiveSessions(window.localStorage);
+                setSessionsUsed(0);
+                setSessionBlocked(false);
+              }}
+            >
+              Reset live sessions
+            </button>
+          </p>
         </details>
       )}
     </footer>
@@ -1394,6 +1501,30 @@ export default function Home() {
               Hear an example
             </button>
           </div>
+          {sessionBlocked && (
+            <div className="message" role="alert">
+              <p>
+                You&rsquo;ve tried the two live sessions in this browser. You
+                can still hear the saved examples.
+              </p>
+              <p>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void openSavedExample("stomach")}
+                >
+                  Try the stomach ache example
+                </button>{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void openSavedExample("scissors")}
+                >
+                  Try the scissors example
+                </button>
+              </p>
+            </div>
+          )}
           {error && (
             <div className="message" role="alert">
               <p>{error}</p>
@@ -1403,7 +1534,14 @@ export default function Home() {
                   className="link-btn"
                   onClick={() => void openSavedExample("stomach")}
                 >
-                  Hear the saved example instead
+                  Try the stomach ache example
+                </button>{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void openSavedExample("scissors")}
+                >
+                  Try the scissors example
                 </button>
               </p>
             </div>
@@ -1628,21 +1766,57 @@ export default function Home() {
             </p>
           )}
 
-          {fixState === "error" && (
+          {fixState === "own" && (
             <>
               <div className="message" role="alert">
-                <p>{fixError}</p>
-                <p className="small">
-                  The rest of the page still works: you can still play your recording and
-                  change levels.
-                </p>
+                <p>Suggestions are resting. Try your own simpler sentence.</p>
               </div>
+              <label htmlFor="own-sentence" className="label">
+                Your simpler sentence
+              </label>
+              <textarea
+                id="own-sentence"
+                className="own-sentence"
+                rows={2}
+                maxLength={500}
+                value={ownText}
+                onChange={(e) => updateOwnText(e.target.value)}
+              />
+              <p className="stat" aria-live="polite">
+                {ownTokens.length === 0
+                  ? "Type a simpler sentence to see which words would be lost."
+                  : ownLost.length === 0
+                    ? `Nothing would be lost at ${levelLabel(level)}.`
+                    : `${levelLabel(level)} may miss ${ownLost.length} of these ${ownTokens.length} words: ${ownLost.join(", ")}`}
+              </p>
               <div className="controls">
-                <button type="button" className="primary" onClick={() => void runFixIt()}>
-                  Try again
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={ownTokens.length === 0}
+                  onClick={startOwnRecording}
+                >
+                  Now say it yourself
                 </button>
                 <button type="button" className="ghost" onClick={() => clearFix()}>
                   Back
+                </button>
+              </div>
+              <p className="small">Or try a saved example:</p>
+              <div className="controls">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void openSavedExample("stomach")}
+                >
+                  Stomach ache example
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void openSavedExample("scissors")}
+                >
+                  Scissors example
                 </button>
               </div>
             </>
@@ -1680,6 +1854,22 @@ export default function Home() {
               {fixedError && (
                 <div className="message" role="alert">
                   <p>{fixedError}</p>
+                  <p>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => void openSavedExample("stomach")}
+                    >
+                      Try the stomach ache example
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => void openSavedExample("scissors")}
+                    >
+                      Try the scissors example
+                    </button>
+                  </p>
                 </div>
               )}
               <div className="controls">
@@ -1800,7 +1990,10 @@ export default function Home() {
                 <button
                   type="button"
                   className="ghost"
-                  onClick={() => void startRecording()}
+                  onClick={() => {
+                    journeyCountedRef.current = false;
+                    void startRecording();
+                  }}
                 >
                   Record your own
                 </button>
@@ -1820,7 +2013,10 @@ export default function Home() {
                 <button
                   type="button"
                   className="ghost"
-                  onClick={() => void startRecording()}
+                  onClick={() => {
+                    journeyCountedRef.current = false;
+                    void startRecording();
+                  }}
                 >
                   Start over
                 </button>

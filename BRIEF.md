@@ -10,8 +10,10 @@ Work happens one ticket at a time, from `docs/tickets/`. Decisions below were ag
 | | |
 |---|---|
 | Event | Fireworks Ultra-fast Buildathon, Indie track. Open-weight models apply to the coding agent (via Nexus) and to Fix it, not to speech to text — Srinivas is checking this with the organisers (16 Dec 2026), so the speech-to-text code stays in one file that is easy to swap |
-| Deadline | Monday 21 Dec 2026, 10:29 AM IST. We submit by Sunday 20 Dec 2026, 10 PM IST |
+| Deadline | Monday 21 Dec 2026, 10:29 AM IST. We submit by Sunday 20 Dec 2026, 10 PM IST. Judging is listed for 21 Dec 2026, 18:30 UTC |
 | Feature freeze | Saturday 19 Dec, 6 PM IST |
+| Model option | Open only, requested and under review. Closed models are at about 0.16% of Nexus usage and must stay under 10% |
+| Free Nexus access | Ends after 22 Dec 2026. What happens to our Fireworks key after that is unconfirmed. Judges may open the app later than that |
 | Builder | One person, full time, using Claude Code through Fireworks Nexus |
 | Starting point | New repository. No existing audio or speech code |
 | Judged on | Use of Nexus (required), originality, ambition, working end to end. Final weights are not published |

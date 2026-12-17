@@ -3,21 +3,63 @@
 // request and turns failures into friendly messages. The sentence is never
 // logged or stored.
 import { FixItError, fixIt, parseLevel } from "../../../lib/fix-it.mjs";
+import { checkDailyCap, checkVisitorLimit, visitorKey } from "../../../lib/limits.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_SENTENCE_CHARS = 500;
 const MAX_NAMES = 30;
+const MAX_BODY_BYTES = 8 * 1024;
 
 function badRequest(error: string) {
   return Response.json({ error }, { status: 400 });
 }
 
+function tooLarge() {
+  return Response.json(
+    { error: "That sentence is too long. Keep it to one instruction." },
+    { status: 413 },
+  );
+}
+
+// Read the body with a hard cap, even when Content-Length is missing or wrong.
+async function readTextCapped(req: Request, max: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(req: Request) {
+  // 1. Size and format checks, before any counter or paid call.
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return tooLarge();
+
+  const raw = await readTextCapped(req, MAX_BODY_BYTES);
+  if (raw === null) return tooLarge();
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(raw);
   } catch {
     return badRequest("We couldn't read that request.");
   }
@@ -56,6 +98,34 @@ export async function POST(req: Request) {
       .filter(Boolean);
   }
 
+  // 2. Visitor limit (16 an hour per IP, shared across server copies).
+  const visitor = visitorKey(req);
+  const visitorCheck = await checkVisitorLimit({ route: "fix", visitor });
+  if (!visitorCheck.allowed) {
+    return Response.json(
+      {
+        error: "Suggestions are resting. Try your own simpler sentence.",
+        code: "visitor_limit",
+        fallback: "own-sentence",
+      },
+      { status: 429 },
+    );
+  }
+
+  // 3. Daily site cap (60 a day). Rejected requests do not use up the cap.
+  const daily = await checkDailyCap({ route: "fix" });
+  if (!daily.allowed) {
+    return Response.json(
+      {
+        error: "Suggestions are resting. Try your own simpler sentence.",
+        code: "daily_cap",
+        fallback: "own-sentence",
+      },
+      { status: 429 },
+    );
+  }
+
+  // 4. Paid call.
   try {
     const result = await fixIt({
       sentence: clean,
@@ -71,23 +141,39 @@ export async function POST(req: Request) {
     if (err instanceof FixItError) {
       if (err.kind === "timeout") {
         return Response.json(
-          { error: "Fix it took too long. Please try again in a moment." },
+          {
+            error: "Suggestions are resting. Try your own simpler sentence.",
+            code: "timeout",
+            fallback: "own-sentence",
+          },
           { status: 504 },
         );
       }
       if (err.kind === "config") {
         return Response.json(
-          { error: "Fix it isn't set up right now. Please try again later." },
+          {
+            error: "Suggestions are resting. Try your own simpler sentence.",
+            code: "config",
+            fallback: "own-sentence",
+          },
           { status: 500 },
         );
       }
       return Response.json(
-        { error: "Fix it isn't working right now. Please try again in a moment." },
+        {
+          error: "Suggestions are resting. Try your own simpler sentence.",
+          code: "service_failed",
+          fallback: "own-sentence",
+        },
         { status: 502 },
       );
     }
     return Response.json(
-      { error: "Fix it isn't working right now. Please try again in a moment." },
+      {
+        error: "Suggestions are resting. Try your own simpler sentence.",
+        code: "service_failed",
+        fallback: "own-sentence",
+      },
       { status: 502 },
     );
   }

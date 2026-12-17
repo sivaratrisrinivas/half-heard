@@ -3,6 +3,12 @@
 // swap: the open-weight reading is being checked with the organisers
 // (16 Dec 2026). Groq `whisper-large-v3-turbo` is the fallback.
 import { parseWav } from "../../../lib/wav.mjs";
+import {
+  checkDailyCap,
+  checkElevenLabsCredits,
+  checkVisitorLimit,
+  visitorKey,
+} from "../../../lib/limits.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,15 +23,56 @@ type ScribeWord = {
   end?: number | null;
 };
 
+const SAVED_FALLBACK = "saved-examples";
+
+function tooLarge() {
+  return Response.json({ error: "Recording is over 3 MB" }, { status: 413 });
+}
+
+// Read the body with a hard cap, even when Content-Length is missing or wrong.
+async function readBytesCapped(
+  req: Request,
+  max: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function POST(req: Request) {
-  const body = await req.arrayBuffer();
-  const bytes = new Uint8Array(body);
+  // 1. Size and format checks, before any counter or paid call.
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BYTES) return tooLarge();
+
+  const body = await readBytesCapped(req, MAX_BYTES);
+  if (body === null) return tooLarge();
+  const bytes = body;
 
   if (bytes.length === 0) {
     return Response.json({ error: "Empty audio" }, { status: 400 });
-  }
-  if (bytes.length > MAX_BYTES) {
-    return Response.json({ error: "Recording is over 3 MB" }, { status: 413 });
   }
 
   let wav;
@@ -44,6 +91,48 @@ export async function POST(req: Request) {
     return Response.json({ error: "Recording is over 15 seconds" }, { status: 400 });
   }
 
+  // 2. Visitor limit (12 an hour per IP, shared across server copies).
+  const visitor = visitorKey(req);
+  const visitorCheck = await checkVisitorLimit({ route: "transcribe", visitor });
+  if (!visitorCheck.allowed) {
+    return Response.json(
+      {
+        error: "You've reached the limit for this hour. Please try a saved example.",
+        code: "visitor_limit",
+        fallback: SAVED_FALLBACK,
+      },
+      { status: 429 },
+    );
+  }
+
+  // 3. Low-credit check (free ElevenLabs call). If the check fails, allow
+  // the request and rely on the daily cap.
+  const credits = await checkElevenLabsCredits();
+  if (credits.low) {
+    return Response.json(
+      {
+        error: "Live transcription is resting right now. Please try a saved example.",
+        code: "credits_low",
+        fallback: SAVED_FALLBACK,
+      },
+      { status: 503 },
+    );
+  }
+
+  // 4. Daily site cap (60 a day). Rejected requests do not use up the cap.
+  const daily = await checkDailyCap({ route: "transcribe" });
+  if (!daily.allowed) {
+    return Response.json(
+      {
+        error: "Live transcription is resting for today. Please try a saved example.",
+        code: "daily_cap",
+        fallback: SAVED_FALLBACK,
+      },
+      { status: 429 },
+    );
+  }
+
+  // 5. Paid call.
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) {
     return Response.json({ error: "Transcription is not configured" }, { status: 500 });
@@ -55,15 +144,31 @@ export async function POST(req: Request) {
   form.append("language_code", "en");
   form.append("timestamps_granularity", "word");
 
-  const scribeRes = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
-    method: "POST",
-    headers: { "xi-api-key": key },
-    body: form,
-  });
+  let scribeRes: Response;
+  try {
+    scribeRes = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+      method: "POST",
+      headers: { "xi-api-key": key },
+      body: form,
+    });
+  } catch {
+    return Response.json(
+      {
+        error: "The speech-to-text service isn't responding right now. Please try a saved example.",
+        code: "service_failed",
+        fallback: SAVED_FALLBACK,
+      },
+      { status: 502 },
+    );
+  }
 
   if (!scribeRes.ok) {
     return Response.json(
-      { error: `Transcription service error (${scribeRes.status})` },
+      {
+        error: "The speech-to-text service isn't responding right now. Please try a saved example.",
+        code: scribeRes.status === 401 || scribeRes.status === 402 ? "credits_low" : "service_failed",
+        fallback: SAVED_FALLBACK,
+      },
       { status: 502 },
     );
   }

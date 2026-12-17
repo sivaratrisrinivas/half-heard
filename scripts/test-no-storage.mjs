@@ -66,12 +66,20 @@ const tmpBefore = fs.readdirSync(os.tmpdir()).sort();
 
 process.env.ELEVENLABS_API_KEY = "test-key";
 delete process.env.VERCEL;
+delete process.env.KV_REST_API_URL;
+delete process.env.KV_REST_API_TOKEN;
 process.env.LOCAL_SAVE_DIR = ".voice-test/should-not-be-written";
 
 const realFetch = globalThis.fetch;
 const calls = [];
 globalThis.fetch = async (url, init) => {
   calls.push({ url: String(url), method: init?.method, body: init?.body });
+  if (String(url).endsWith("/v1/user/subscription")) {
+    return new Response(
+      JSON.stringify({ character_limit: 40000, character_count: 1000 }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
   return new Response(
     JSON.stringify({
       text: "Take the scissors.",
@@ -124,8 +132,11 @@ const newFiles = after.filter((f) => !before.includes(f));
 const newTmp = tmpAfter.filter((f) => !tmpBefore.includes(f));
 
 const failures = [];
-if (calls.length !== 1) failures.push(`expected 1 external call, got ${calls.length}`);
-else if (!calls[0].url.startsWith("https://api.elevenlabs.io/")) failures.push(`unexpected call: ${calls[0].url}`);
+if (calls.length !== 2) failures.push(`expected 2 external calls, got ${calls.length}`);
+else {
+  if (!calls[0].url.startsWith("https://api.elevenlabs.io/")) failures.push(`unexpected call: ${calls[0].url}`);
+  if (!calls[1].url.endsWith("/v1/speech-to-text")) failures.push(`unexpected call: ${calls[1].url}`);
+}
 if (logged.length) failures.push(`server logged ${logged.length} console message(s)`);
 if (newFiles.length) failures.push(`new project files: ${newFiles.join(", ")}`);
 if (newTmp.length) failures.push(`new temp entries: ${newTmp.join(", ")}`);
@@ -137,5 +148,5 @@ if (failures.length) {
   for (const f of failures) console.error(`FAIL: ${f}`);
   process.exit(1);
 }
-console.log("Runtime check passed: POST transcribed in memory, called only ElevenLabs, wrote 0 files, logged 0 messages (VERCEL unset, LOCAL_SAVE_DIR set).");
+console.log("Runtime check passed: POST transcribed in memory, called only ElevenLabs (credit check + speech-to-text), wrote 0 files, logged 0 messages (VERCEL unset, LOCAL_SAVE_DIR set).");
 console.log("PASS");

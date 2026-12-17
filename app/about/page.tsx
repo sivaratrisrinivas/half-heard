@@ -41,6 +41,11 @@ export default function About() {
           is never written to disk by us, and is never logged. Fix it sends only
           the text of your sentence to Fireworks to suggest simpler words.
         </p>
+        <p>
+          To limit use, we keep a scrambled visitor code made from your IP
+          address for a short time. The code doesn&rsquo;t show your IP address,
+          and it is deleted automatically.
+        </p>
 
         <h2>Credits</h2>
         <ul>

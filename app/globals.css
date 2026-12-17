@@ -46,9 +46,22 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
+}
+
+.own-sentence {
+  width: 100%;
+  max-width: 34rem;
+  font-size: 1.15rem;
+  padding: 0.65rem 0.8rem;
+  background: var(--board-deep);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  resize: vertical;
 }
 
 button {
