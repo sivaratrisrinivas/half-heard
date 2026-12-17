@@ -3,7 +3,6 @@
 // swap: the open-weight reading is being checked with the organisers
 // (16 Dec 2026). Groq `whisper-large-v3-turbo` is the fallback.
 import { parseWav } from "../../../lib/wav.mjs";
-import { saveLocally } from "../../../lib/local-save.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,16 +84,9 @@ export async function POST(req: Request) {
 
   // Scribe's own word times, unsnapped; the browser widens lost words by
   // 30 ms each side, clamped to the neighbouring words (lib/muffle.mjs).
+  // The recording and transcript stay in memory for this request only:
+  // nothing is written to disk, stored, or logged.
   const words = rawWords;
-
-  const name = req.headers.get("x-recording-name") ?? "recording";
-  saveLocally({
-    vercel: process.env.VERCEL,
-    dir: process.env.LOCAL_SAVE_DIR,
-    name,
-    wav: bytes,
-    speechJson: scribeJson,
-  });
 
   return Response.json({
     text: String(scribeJson.text ?? "").trim(),

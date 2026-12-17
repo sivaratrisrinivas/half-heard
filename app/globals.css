@@ -16,3 +16,49 @@ audio {
   width: 100%;
   margin: 0.5rem 0 1rem;
 }
+
+.step {
+  font-weight: 600;
+}
+
+.message {
+  border: 1px solid #888;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+}
+
+.word {
+  font-size: 1rem;
+  padding: 0.2rem 0.4rem;
+  background: none;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.word.lost {
+  background: #eee;
+  border-color: #555;
+  text-decoration: underline;
+}
+
+.word-edit {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.word-edit input {
+  font-size: 1rem;
+  padding: 0.2rem 0.4rem;
+  width: 8rem;
+}
