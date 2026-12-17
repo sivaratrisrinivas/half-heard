@@ -3,15 +3,34 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { encodeWav } from "../lib/wav.mjs";
 import { M350_CUTOFF, M350_Q_DB } from "../lib/biquad.mjs";
-import { applyMuffle, muffleWindows } from "../lib/muffle.mjs";
-import { LEARNER_LEVELS, LEVEL_NAMES, lostWordsAtLevel } from "../lib/word-levels.mjs";
+import { M350_PAD, applyMuffle, muffleWindows } from "../lib/muffle.mjs";
+import { LEVEL_NAMES, lostWordsAtLevel } from "../lib/word-levels.mjs";
 import { TEST_SENTENCES } from "../lib/test-sentences";
+import { FIXTURE_AUDIO_URL, FIXTURE_WORDS } from "../lib/local-fixture";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
 
 type Word = { word: string; start: number; end: number };
 type Step = "ready" | "recording" | "working" | "result";
+// 1 = Beginner (A1), 2 = Elementary (A2), 3 = Intermediate (B1).
+type LevelKey = 1 | 2 | 3;
+
+const LEVEL_BUTTONS: { key: LevelKey; label: string }[] = [
+  { key: 1, label: "Beginner" },
+  { key: 2, label: "Elementary" },
+  { key: 3, label: "Intermediate" },
+];
+
+const levelLabel = (lvl: LevelKey) => LEVEL_BUTTONS[lvl - 1].label;
+
+// Playback race guard, module scope so it also invalidates any playback
+// left over from a previous mount of the page. Every play or stop bumps
+// this token; scheduled work (rAF loop, onended handlers) from an older
+// playback stops itself when it sees a newer token, so old sound or a
+// second sound can never continue after a quick switch, a double play, a
+// word correction or a new recording.
+let playToken = 0;
 
 const MIC_BLOCKED =
   "The microphone is blocked. Allow microphone access for this site in your browser settings, then try again.";
@@ -81,21 +100,33 @@ export default function Home() {
     () => false,
   );
   const [testId, setTestId] = useState(TEST_SENTENCES[0].id);
+  const fixture = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("hh-fixture-change", onChange);
+      return () => window.removeEventListener("hh-fixture-change", onChange);
+    },
+    () => localStorage.getItem("hh-fixture") === "1",
+    () => false,
+  );
   const [step, setStep] = useState<Step>("ready");
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [words, setWords] = useState<Word[]>([]);
+  const [level, setLevel] = useState<LevelKey>(1);
   const [lostIndices, setLostIndices] = useState<number[]>([]);
-  const [muffled, setMuffled] = useState<string[]>([]);
+  const [returnedIndices, setReturnedIndices] = useState<number[]>([]);
+  const [muffledLabels, setMuffledLabels] = useState<string[]>([]);
   const [allClear, setAllClear] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [playTime, setPlayTime] = useState(0);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const originalRef = useRef<AudioBuffer | null>(null);
-  const beginnerRef = useRef<AudioBuffer | null>(null);
+  const levelBufferRef = useRef<AudioBuffer | null>(null);
   const monoRef = useRef<Float32Array | null>(null);
   const filteredRef = useRef<Float32Array | null>(null);
   const sampleRateRef = useRef<number>(0);
@@ -106,6 +137,7 @@ export default function Home() {
   const limitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stoppedAtLimitRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
 
@@ -113,6 +145,13 @@ export default function Home() {
     return () => {
       if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
       if (tickRef.current) clearInterval(tickRef.current);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      playToken++;
+      try {
+        sourceRef.current?.stop();
+      } catch {
+        // playback already ended
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
@@ -127,24 +166,63 @@ export default function Home() {
     return ctxRef.current;
   }
 
-  async function playBuffer(buffer: AudioBuffer | null) {
+  function stopPlayback() {
+    playToken++;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    try {
+      sourceRef.current?.stop();
+    } catch {
+      // playback already ended
+    }
+    sourceRef.current = null;
+    setPlaying(false);
+    setPlayTime(0);
+  }
+
+  async function playFromStart(buffer: AudioBuffer | null) {
     if (!buffer) return;
+    stopPlayback();
     const ctx = ensureCtx();
+    const token = ++playToken;
     try {
       if (ctx.state !== "running") await ctx.resume();
     } catch {
       // the Play button is the fallback if the browser still blocks sound
     }
-    try {
-      sourceRef.current?.stop();
-    } catch {
-      // previous playback already ended
-    }
+    // A newer play or stop may have happened while the context resumed.
+    if (playToken !== token) return;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
     sourceRef.current = src;
+    const duration = buffer.duration;
+    src.onended = () => {
+      if (playToken !== token) return;
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      setPlaying(false);
+      setPlayTime(0);
+    };
+    const startedAt = ctx.currentTime;
     src.start();
+    setPlaying(true);
+    setPlayTime(0);
+    const tick = () => {
+      if (playToken !== token) return;
+      const t = ctx.currentTime - startedAt;
+      if (t >= duration) {
+        setPlaying(false);
+        return; // onended does the final cleanup
+      }
+      setPlayTime(t);
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
   }
 
   function clearTimers() {
@@ -159,14 +237,17 @@ export default function Home() {
   }
 
   function resetResult() {
+    stopPlayback();
     setWords([]);
+    setLevel(1);
     setLostIndices([]);
-    setMuffled([]);
+    setReturnedIndices([]);
+    setMuffledLabels([]);
     setAllClear(false);
     setEditing(null);
     setEditText("");
     originalRef.current = null;
-    beginnerRef.current = null;
+    levelBufferRef.current = null;
     monoRef.current = null;
     filteredRef.current = null;
     sampleRateRef.current = 0;
@@ -179,6 +260,11 @@ export default function Home() {
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
     ensureCtx();
+    if (isLocal && fixture) {
+      setStep("working");
+      await runFixture();
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { autoGainControl: true, channelCount: 1 },
@@ -226,34 +312,59 @@ export default function Home() {
     if (recorder && recorder.state !== "inactive") recorder.stop();
   }
 
-  function renderBeginner(
-    nextWords: Word[],
-    mono: Float32Array,
-    filtered: Float32Array,
-    sampleRate: number,
-    ctx: AudioContext,
-  ) {
-    const report = lostWordsAtLevel(nextWords, LEARNER_LEVELS.beginner);
+  // Compute the chosen level's playback buffer from the cached recording
+  // and 350 Hz-filtered copy, all in the browser: no ElevenLabs call. If
+  // nothing is lost at the level, the buffer is the original untouched.
+  function renderLevel(nextWords: Word[], lvl: LevelKey) {
+    const mono = monoRef.current;
+    const filtered = filteredRef.current;
+    const sampleRate = sampleRateRef.current;
+    const ctx = ctxRef.current;
+    if (!mono || !filtered || !sampleRate || !ctx || !originalRef.current) return;
+    const report = lostWordsAtLevel(nextWords, lvl);
     setLostIndices(report.indices);
     if (report.lost.length === 0) {
-      // Nothing lost: play the original untouched (BRIEF playback rule).
-      beginnerRef.current = originalRef.current;
-      setMuffled([]);
+      levelBufferRef.current = originalRef.current;
+      setMuffledLabels([]);
       setAllClear(true);
       return;
     }
     const windows = muffleWindows(nextWords, report.indices, mono.length / sampleRate);
     const out = applyMuffle(mono, filtered, windows, sampleRate);
-    const beginner = ctx.createBuffer(1, out.length, sampleRate);
-    beginner.copyToChannel(out, 0);
-    beginnerRef.current = beginner;
-    setMuffled(
+    const buffer = ctx.createBuffer(1, out.length, sampleRate);
+    buffer.copyToChannel(out, 0);
+    levelBufferRef.current = buffer;
+    setMuffledLabels(
       report.lost.map(
         (l: { word: string; level: number | null }) =>
           `${l.word.replace(/[^A-Za-z']/g, "")} (${l.level === null ? "not in list" : LEVEL_NAMES[l.level - 1]})`,
       ),
     );
     setAllClear(false);
+  }
+
+  function selectLevel(next: LevelKey) {
+    if (step !== "result" || next === level || words.length === 0) return;
+    const prevLost = lostIndices;
+    const newLost = lostWordsAtLevel(words, next).indices;
+    setLevel(next);
+    // Words lost at the previous level but not at this one came back.
+    setReturnedIndices(prevLost.filter((i) => !newLost.includes(i)));
+    renderLevel(words, next);
+    void playFromStart(levelBufferRef.current);
+  }
+
+  async function runFixture() {
+    try {
+      const ctx = ensureCtx();
+      const res = await fetch(FIXTURE_AUDIO_URL);
+      if (!res.ok) throw new Error("fixture audio unavailable");
+      const decoded = await decodeAudio(ctx, await res.arrayBuffer());
+      await processDecoded(decoded, true);
+    } catch {
+      setError(UNREADABLE);
+      setStep("ready");
+    }
   }
 
   async function finishRecording() {
@@ -282,25 +393,40 @@ export default function Home() {
         setStep("ready");
         return;
       }
-      const maxSamples = Math.floor(MAX_SECONDS * decoded.sampleRate);
-      const length = Math.min(decoded.length, maxSamples);
-      const mono = new Float32Array(length);
-      for (let c = 0; c < decoded.numberOfChannels; c++) {
-        const data = decoded.getChannelData(c);
-        for (let i = 0; i < length; i++) mono[i] += data[i] / decoded.numberOfChannels;
-      }
-      const sampleRate = decoded.sampleRate;
-      if (mono.length / sampleRate < MIN_SECONDS) {
-        setError(TOO_SHORT);
-        setStep("ready");
-        return;
-      }
-      const original = ctx.createBuffer(1, mono.length, sampleRate);
-      original.copyToChannel(mono, 0);
-      originalRef.current = original;
-      monoRef.current = mono;
-      sampleRateRef.current = sampleRate;
+      await processDecoded(decoded, false);
+    } catch {
+      setError(UNREADABLE);
+      setStep("ready");
+    }
+  }
 
+  async function processDecoded(decoded: AudioBuffer, isFixture: boolean) {
+    const ctx = ensureCtx();
+    const maxSamples = Math.floor(MAX_SECONDS * decoded.sampleRate);
+    const length = Math.min(decoded.length, maxSamples);
+    const mono = new Float32Array(length);
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      const data = decoded.getChannelData(c);
+      for (let i = 0; i < length; i++) mono[i] += data[i] / decoded.numberOfChannels;
+    }
+    const sampleRate = decoded.sampleRate;
+    if (mono.length / sampleRate < MIN_SECONDS) {
+      setError(TOO_SHORT);
+      setStep("ready");
+      return;
+    }
+    const original = ctx.createBuffer(1, mono.length, sampleRate);
+    original.copyToChannel(mono, 0);
+    originalRef.current = original;
+    monoRef.current = mono;
+    sampleRateRef.current = sampleRate;
+
+    let nextWords: Word[];
+    if (isFixture) {
+      // Local test mode: the saved example's timings, no microphone, no
+      // API call. localhost only.
+      nextWords = FIXTURE_WORDS;
+    } else {
       // Upload mono 16 kHz WAV.
       const upLen = Math.ceil((mono.length * 16000) / sampleRate);
       const off = new OfflineAudioContext(1, upLen, 16000);
@@ -346,45 +472,40 @@ export default function Home() {
         setStep("ready");
         return;
       }
-      const nextWords: Word[] = Array.isArray(json.words) ? json.words : [];
+      nextWords = Array.isArray(json.words) ? json.words : [];
       if (!String(json.text ?? "").trim() || nextWords.length === 0) {
         setError(NO_SPEECH);
         setStep("ready");
         return;
       }
-      setWords(nextWords);
-
-      // Filter a copy of the recording with the m-350 settings.
-      const filterOff = new OfflineAudioContext(1, mono.length, sampleRate);
-      const fBuf = filterOff.createBuffer(1, mono.length, sampleRate);
-      fBuf.copyToChannel(mono, 0);
-      const fSrc = filterOff.createBufferSource();
-      fSrc.buffer = fBuf;
-      let node: AudioNode = fSrc;
-      for (const qDb of M350_Q_DB) {
-        const bq = filterOff.createBiquadFilter();
-        bq.type = "lowpass";
-        bq.frequency.value = M350_CUTOFF;
-        bq.Q.value = qDb;
-        node.connect(bq);
-        node = bq;
-      }
-      node.connect(filterOff.destination);
-      fSrc.start();
-      const filteredBuffer = await filterOff.startRendering();
-      const filtered = filteredBuffer.getChannelData(0);
-      filteredRef.current = filtered;
-
-      // Beginner (A1) until the level buttons arrive in ticket 05.
-      renderBeginner(nextWords, mono, filtered, sampleRate, ctx);
-      setStep("result");
-      if (lostWordsAtLevel(nextWords, LEARNER_LEVELS.beginner).lost.length > 0) {
-        await playBuffer(beginnerRef.current);
-      }
-    } catch {
-      setError(UNREADABLE);
-      setStep("ready");
     }
+    setWords(nextWords);
+
+    // Filter a copy of the recording with the m-350 settings.
+    const filterOff = new OfflineAudioContext(1, mono.length, sampleRate);
+    const fBuf = filterOff.createBuffer(1, mono.length, sampleRate);
+    fBuf.copyToChannel(mono, 0);
+    const fSrc = filterOff.createBufferSource();
+    fSrc.buffer = fBuf;
+    let node: AudioNode = fSrc;
+    for (const qDb of M350_Q_DB) {
+      const bq = filterOff.createBiquadFilter();
+      bq.type = "lowpass";
+      bq.frequency.value = M350_CUTOFF;
+      bq.Q.value = qDb;
+      node.connect(bq);
+      node = bq;
+    }
+    node.connect(filterOff.destination);
+    fSrc.start();
+    const filteredBuffer = await filterOff.startRendering();
+    const filtered = filteredBuffer.getChannelData(0);
+    filteredRef.current = filtered;
+
+    // Beginner (A1) is chosen first; the level buttons switch after that.
+    renderLevel(nextWords, 1);
+    setStep("result");
+    await playFromStart(levelBufferRef.current);
   }
 
   function startEdit(index: number) {
@@ -412,16 +533,27 @@ export default function Home() {
             end: old.start + (duration * (i + 1)) / parts.length,
           }));
     const next = [...words.slice(0, editing), ...replacements, ...words.slice(editing + 1)];
+    // A correction during playback stops the old sound; the Play buttons
+    // then play the corrected version, so stale audio never continues.
+    stopPlayback();
     setWords(next);
+    setReturnedIndices([]);
     setEditing(null);
     setEditText("");
-    const mono = monoRef.current;
-    const filtered = filteredRef.current;
-    const sampleRate = sampleRateRef.current;
-    if (mono && filtered && sampleRate && ctxRef.current) {
-      renderBeginner(next, mono, filtered, sampleRate, ctxRef.current);
-    }
+    renderLevel(next, level);
   }
+
+  // Blur each lost word from the moment its sound is muffled (its Scribe
+  // start minus the 30 ms pad, the same edge the audio uses).
+  const blurAt = (i: number) => Math.max(0, words[i].start - M350_PAD);
+  const blurredNow = playing
+    ? lostIndices.filter((i) => blurAt(i) <= playTime)
+    : [];
+  const speakingIndex = playing
+    ? words.findIndex(
+        (w) => playTime >= w.start - M350_PAD && playTime < w.end + M350_PAD,
+      )
+    : -1;
 
   const stepText =
     step === "ready"
@@ -430,7 +562,9 @@ export default function Home() {
         ? `Recording… ${elapsed.toFixed(1)}s / ${MAX_SECONDS}s`
         : step === "working"
           ? "Working… turning your recording into text."
-          : "Done. Tap a word to correct it, then play.";
+          : playing
+            ? `Playing the ${levelLabel(level).toLowerCase()} version…`
+            : "Done. Tap a word to correct it, then play.";
 
   return (
     <main>
@@ -455,6 +589,19 @@ export default function Home() {
           </select>
           <p>
             <small>({selected.note})</small>
+          </p>
+          <p>
+            <label>
+              <input
+                type="checkbox"
+                checked={fixture}
+                onChange={(e) => {
+                  localStorage.setItem("hh-fixture", e.target.checked ? "1" : "0");
+                  window.dispatchEvent(new Event("hh-fixture-change"));
+                }}
+              />{" "}
+              Use the saved example as the recording (local test mode)
+            </label>
           </p>
         </div>
       )}
@@ -488,10 +635,29 @@ export default function Home() {
 
       {step === "result" && words.length > 0 && (
         <div>
+          <div className="levels" role="group" aria-label="Learner level">
+            {LEVEL_BUTTONS.map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                className="level"
+                aria-pressed={level === b.key}
+                onClick={() => selectLevel(b.key)}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
           <p>Your words:</p>
           <div className="words">
-            {words.map((w, i) =>
-              editing === i ? (
+            {words.map((w, i) => {
+              const cls = ["word"];
+              if (lostIndices.includes(i)) cls.push("lost");
+              if (blurredNow.includes(i)) cls.push("blurred");
+              if (speakingIndex === i) cls.push("speaking");
+              if (returnedIndices.includes(i)) cls.push("returned");
+              return editing === i ? (
                 <form
                   key={`edit-${i}`}
                   className="word-edit"
@@ -527,23 +693,33 @@ export default function Home() {
                 <button
                   key={`${w.word}-${i}`}
                   type="button"
-                  className={lostIndices.includes(i) ? "word lost" : "word"}
+                  className={cls.join(" ")}
                   onClick={() => startEdit(i)}
                 >
                   {w.word}
                 </button>
-              ),
-            )}
+              );
+            })}
           </div>
 
-          {muffled.length > 0 && (
+          {muffledLabels.length > 0 && (
             <p>
-              <small>Muffled (Beginner): {muffled.join(", ")}</small>
+              <small>
+                Muffled at {levelLabel(level)}: {muffledLabels.join(", ")}
+              </small>
+            </p>
+          )}
+          {returnedIndices.length > 0 && (
+            <p>
+              <small>
+                Back at this level:{" "}
+                {returnedIndices.map((i) => words[i].word).join(", ")}
+              </small>
             </p>
           )}
           {allClear && (
             <div>
-              <p>A beginner should catch every word. Nice and clear!</p>
+              <p>Nice and clear! Nothing is muffled at this level.</p>
               {isLocal && (
                 <>
                   <p>Try a harder one:</p>
@@ -558,11 +734,11 @@ export default function Home() {
           )}
 
           <p>
-            <button type="button" onClick={() => void playBuffer(originalRef.current)}>
+            <button type="button" onClick={() => void playFromStart(originalRef.current)}>
               Play original
             </button>{" "}
-            <button type="button" onClick={() => void playBuffer(beginnerRef.current)}>
-              Play beginner (muffled)
+            <button type="button" onClick={() => void playFromStart(levelBufferRef.current)}>
+              Play {levelLabel(level).toLowerCase()} version
             </button>
           </p>
         </div>

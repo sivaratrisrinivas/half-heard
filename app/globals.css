@@ -43,12 +43,50 @@ audio {
   border: 1px solid #bbb;
   border-radius: 4px;
   cursor: pointer;
+  transition: filter 120ms linear;
 }
 
 .word.lost {
   background: #eee;
   border-color: #555;
   text-decoration: underline;
+}
+
+/* The word being spoken right now (border and weight, not colour alone). */
+.word.speaking {
+  border-color: #000;
+  font-weight: 600;
+}
+
+/* A lost word as it is heard: blurred like "Heard" in the logo. */
+.word.blurred {
+  filter: blur(0.14em);
+}
+
+/* A word that was lost one level down and came back at this level. */
+.word.returned {
+  border-style: dashed;
+}
+
+.levels {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.level[aria-pressed="true"] {
+  background: #333;
+  border-color: #333;
+  color: #fff;
+}
+
+/* Respect the phone's reduce-motion setting: no transitions. The blur
+   itself still appears and disappears, instantly, because it carries
+   information (which word is being muffled as it is heard). */
+@media (prefers-reduced-motion: reduce) {
+  .word {
+    transition: none;
+  }
 }
 
 .word-edit {
