@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 const MAX_SENTENCE_CHARS = 500;
 const MAX_NAMES = 30;
+const MAX_KNOWN = 100;
 const MAX_BODY_BYTES = 8 * 1024;
 
 function badRequest(error: string) {
@@ -66,10 +67,11 @@ export async function POST(req: Request) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return badRequest("We couldn't read that request.");
   }
-  const { sentence, level, names, deadlineMs } = body as {
+  const { sentence, level, names, known, deadlineMs } = body as {
     sentence?: unknown;
     level?: unknown;
     names?: unknown;
+    known?: unknown;
     deadlineMs?: unknown;
   };
 
@@ -95,6 +97,17 @@ export async function POST(req: Request) {
     markedNames = names
       .filter((n): n is string => typeof n === "string")
       .map((n) => n.trim().slice(0, 60))
+      .filter(Boolean);
+  }
+
+  let markedKnown: string[] = [];
+  if (known !== undefined) {
+    if (!Array.isArray(known) || known.length > MAX_KNOWN) {
+      return badRequest("The list of known words is not valid.");
+    }
+    markedKnown = known
+      .filter((n): n is string => typeof n === "string")
+      .map((n) => n.trim().slice(0, 40))
       .filter(Boolean);
   }
 
@@ -131,6 +144,7 @@ export async function POST(req: Request) {
       sentence: clean,
       level: learnerLevel,
       names: markedNames,
+      known: markedKnown,
       deadlineMs:
         typeof deadlineMs === "number" && Number.isFinite(deadlineMs)
           ? deadlineMs

@@ -1,6 +1,6 @@
 # 08 — Polish and limits
 
-Status: in progress (credit protection built and tested 17 Dec 2026; rest of checklist pending)
+Status: in progress (17 Dec 2026: credit protection, known words, loading/error states, pitch; iPhone Safari device check and 10 full runs still pending)
 Time limit: 4 hours
 Depends on: all previous tickets
 
@@ -12,11 +12,11 @@ The whole demo path runs 10 times in a row, with every failure written down.
 
 ## Checklist (test by hand)
 
-- [ ] Loading states and error messages on every waiting step
+- [x] Loading states and error messages on every waiting step (17 Dec 2026; see notes)
 - [ ] iPhone Safari tested on the live page: record, hear the beginner version, correct a word, and play the saved example after a tap (Android Chrome passed 17 Dec 2026)
 - [ ] Simple per-visitor limits on ElevenLabs and Fireworks calls are enforced, with a polite message when hit
 - [ ] Two live sessions per browser (count in localStorage), then a polite message
-- [ ] The privacy note states exactly what happens to the recording: it goes to our server and to ElevenLabs to be turned into text, is held in memory for one request only, and is never stored by us — never promise more than the code does. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026), so the note must not promise deletion times or "never stored" on their side
+- [x] The privacy note states exactly what happens to the recording: it goes to our server and to ElevenLabs to be turned into text, is held in memory for one request only, and is never stored by us — never promise more than the code does. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026), so the note must not promise deletion times or "never stored" on their side
 - [ ] Saved examples: the three sentences in BRIEF.md, pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples
 - [ ] Saved examples are the backup if live calls fail during judging
 - [ ] Every saved-example fixed version passes the word-level check or shows a hint
@@ -36,17 +36,22 @@ The whole demo path runs 10 times in a row, with every failure written down.
 - **Changed from plan:** Redis env names `KV_REST_API_*` as instructed; Redis-down fallback still enforces limits per server copy rather than allowing every request; `scripts/test-no-storage.mjs` now expects the credit-check call plus speech-to-text (2 ElevenLabs calls); missing `VISITOR_HASH_SECRET` or KV settings uses memory limits (never a built-in default secret); `/api/health` has `limits: true` only when the secret is set and Redis answers; `FIX_DAILY=0` really means zero.
 - **About page privacy line:** "The code doesn't show your IP address, and it is deleted automatically." True because every Redis visitor key gets `PEXPIRE` of the 1-hour window; longest any visitor key is kept is 1 hour.
 
-## Handoff (17 Dec 2026, credit protection pushed)
+## Part 1–4 (17 Dec 2026)
 
-- **Done:** credit protection, shared Redis limits with env-prefixed keys, server checks before paid calls, low-credit check, saved-example and own-sentence fallbacks, two live sessions per browser, `/api/health` `limits` flag, privacy note, mocked + real-Redis tests, build passing, pushed to main.
-- **Left (test by hand):**
-  - Fix it off test: run locally with `FIX_DAILY=0 npm run dev` and check the "Suggestions are resting. Try your own simpler sentence." path (type own sentence, see lost words, record the after).
-  - Live two-session test on the deployed site: two full journeys count, third new journey blocked with saved examples, redoing the first recording does not count, after recording never blocked.
-  - iPhone Safari on the live page: record, hear beginner version, correct a word, play saved example after a tap.
+- **My class knows this:** in the word edit box beside "This is a name" (shown for lost words and already-known words). Tapping it unmuffles and unblurs the word right away, updates the count, and covers its other forms (cut/cuts/cutting, dotted/dot; irregulars via base forms like went/go). Undo is in the same box ("My class doesn't know this") and on a "Your class knows: word (undo)" line under the sentence. Words live in localStorage (`hh-known-words`) in this browser only; the privacy note on /about and README say so and say they are sent with a Fix it request. Fix it server (`/api/fix` accepts `known`, validated ≤ 100 words ≤ 40 chars, added to allowed words and to `lostWordsAtLevel` checks) and the "after" result treat them as known. Saved examples never receive known forms and always start in their original state. Logic in `lib/word-levels.mjs` (`wordFamilyForms`, `knownWordForms`, `isKnownWord`) and `lib/known-words.mjs`.
+- **Loading and error states:** microphone blocked, silence, too short/long, unreadable, no internet, slow/dropped connection (8 s "Still working…" note, 25 s timeout), transcription failing, Fix it slow (5 s note) or failing/timed out/capped, per-visitor/daily limits, two live sessions, saved example load failure. Network/service/timeout failures keep the recording and offer "Try again with this recording" (before and after). A blocked microphone on "Record again" or "Say it again" no longer wipes the result the teacher already has; errors show on the hear/fix/compare screens too. Fix it failure keeps the sentence and recording and adds "Try Fix it again" beside the own-sentence fallback.
+- **iPhone Safari code review (clear bugs fixed):** set `navigator.audioSession.type` to `playback` before playing (speaker/media volume, silent switch where Safari 16.4+ supports it) and `play-and-record` while using the mic; bounded `AudioContext.resume()` wait to 400 ms so auto-play after an await cannot hang on iOS and the Play button is the fallback. Still needs a real iPhone: MediaRecorder MP4/AAC recording and `decodeAudioData` on the produced file; older iOS without `audioSession` (silent switch and earpiece routing); first sound after a tap on the live page; Bluetooth/lock-screen routing.
+- **Pitch:** BRIEF.md and /about say "I couldn't find a tool that does this for what you say out loud", it is for rehearsing before class (not during), Hu and Nation (2000) was a reading study and Van Zeeland and Schmitt (2013) a listening study with informal stories, 95% is not a classroom rule, and the app checks single words and can miss phrases like "go ahead".
+- **Tests:** `node scripts/test-known-words.mjs` 26 passed (families, forms, levels, Fix it check, allowed list, storage, saved examples original state). Existing checks re-run: `test-word-levels.mjs` pass, `test-no-storage.mjs` pass, `test-limits.mjs` 74 passed, `test-redis.mjs` 9 passed, `npm run lint` 0 errors, `npm run build` pass.
+
+## Handoff (17 Dec 2026, part 1–4 pushed)
+
+- **Done:** everything in "Credit protection" and "Part 1–4" above, committed and pushed to main. Both hand tests passed earlier (Fix it switched off, live two-session limit).
+- **Left:**
+  - Real iPhone Safari check on the live page: record, hear Beginner version, tap a word → "My class knows this", play the saved example after a tap; note silent switch and volume after mic use (see list above).
   - 10 full demo runs in a row, every failure written down.
-  - Loading states and error messages on every waiting step.
   - Confirm live `/api/health` shows `limits: true` after deploy.
-- **Exact next step:** run the Fix it off local test (`FIX_DAILY=0 npm run dev`), then the live two-session and iPhone Safari tests.
+- **Exact next step:** deploy and test on a real iPhone Safari (live URL), then do the 10 demo runs and write down every failure.
 
 ## Out of scope
 

@@ -5,7 +5,16 @@ import Link from "next/link";
 import { encodeWav } from "../lib/wav.mjs";
 import { M350_CUTOFF, M350_Q_DB } from "../lib/biquad.mjs";
 import { M350_PAD, applyMuffle, muffleWindows } from "../lib/muffle.mjs";
-import { lostWordsAtLevel } from "../lib/word-levels.mjs";
+import {
+  isKnownWord,
+  knownWordForms,
+  lostWordsAtLevel,
+} from "../lib/word-levels.mjs";
+import {
+  addKnownWord,
+  readKnownWords,
+  removeKnownWord,
+} from "../lib/known-words.mjs";
 import { TEST_SENTENCES } from "../lib/test-sentences";
 import { FIXTURE_AUDIO_URL, FIXTURE_WORDS } from "../lib/local-fixture";
 import {
@@ -130,11 +139,55 @@ const TOO_SHORT =
 const TOO_LONG =
   "That recording was too long. Keep it to one instruction (15 seconds max).";
 const NO_INTERNET =
-  "No internet connection. Check your connection and try again.";
+  "No internet connection. Your recording is still here — check your connection and try again.";
+const SLOW_CONNECTION =
+  "The connection is slow or dropped. Your recording is still here — check your internet and try again.";
 const SERVICE_FAILED =
-  "The speech-to-text service isn't responding right now. Please try again in a moment.";
+  "The speech-to-text service isn't responding right now. Your recording is still here — please try again in a moment.";
 const UNREADABLE =
-  "We couldn't read that recording. Please try again.";
+  "We couldn't read that recording. Please record again.";
+const TRANSCRIBE_TIMEOUT_MS = 25000;
+const SLOW_NOTE_AFTER_MS = 8000;
+const FIX_SLOW_AFTER_MS = 5000;
+
+// iPhone Safari: the audio session type decides whether sound plays through
+// the silent switch and whether it comes out of the speaker or the earpiece
+// after the microphone has been used. Safari 16.4+ exposes audioSession;
+// older iOS ignores this and still needs a real device check.
+function setAudioSession(type: "playback" | "play-and-record" | "auto") {
+  if (typeof navigator === "undefined") return;
+  const session = (navigator as Navigator & { audioSession?: { type?: string } })
+    .audioSession;
+  if (!session) return;
+  try {
+    session.type = type;
+  } catch {
+    // older iOS: no audioSession support
+  }
+}
+
+function isAbortError(err: unknown) {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "name" in err &&
+    (err as { name?: string }).name === "AbortError"
+  );
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  ms: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function friendlyMicError(err: unknown) {
   const name = err instanceof DOMException ? err.name : "";
@@ -230,12 +283,21 @@ export default function Home() {
   const [exampleLoading, setExampleLoading] = useState(false);
   const [compareSharp, setCompareSharp] = useState(false);
   const [micQuiet, setMicQuiet] = useState(false);
+  const [knownWords, setKnownWords] = useState<string[]>(() =>
+    typeof window === "undefined" ? [] : readKnownWords(window.localStorage),
+  );
+  const [canRetryBefore, setCanRetryBefore] = useState(false);
+  const [beforeSlow, setBeforeSlow] = useState(false);
+  const [fixSlow, setFixSlow] = useState(false);
+  const [fixMessage, setFixMessage] = useState("");
+  const [fixedCanRetry, setFixedCanRetry] = useState(false);
+  const [fixedSlow, setFixedSlow] = useState(false);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const originalRef = useRef<AudioBuffer | null>(null);
   const levelBufferRef = useRef<AudioBuffer | null>(null);
-  const monoRef = useRef<Float32Array | null>(null);
+  const monoRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const filteredRef = useRef<Float32Array | null>(null);
   const sampleRateRef = useRef<number>(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -256,7 +318,7 @@ export default function Home() {
   const fixedLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fixedTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fixedStoppedAtLimitRef = useRef(false);
-  const fixedMonoRef = useRef<Float32Array | null>(null);
+  const fixedMonoRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const fixedFilteredRef = useRef<Float32Array | null>(null);
   const fixedOriginalRef = useRef<AudioBuffer | null>(null);
   const fixedLevelBufferRef = useRef<AudioBuffer | null>(null);
@@ -269,6 +331,9 @@ export default function Home() {
   const journeyCountedRef = useRef(false);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
+  // Saved examples always start in their original state, so known words
+  // from live sessions are never applied to them.
+  const activeKnownForms = savedId ? null : knownWordForms(knownWords);
 
   useEffect(() => {
     return () => {
@@ -328,15 +393,26 @@ export default function Home() {
   ) {
     if (!buffer) return;
     stopPlayback();
+    // Playback session: speaker at media volume, and through the silent
+    // switch where Safari supports it.
+    setAudioSession("playback");
     const ctx = ensureCtx();
     const token = ++playToken;
-    try {
-      if (ctx.state !== "running") await ctx.resume();
-    } catch {
-      // the Play button is the fallback if the browser still blocks sound
+    if (ctx.state !== "running") {
+      try {
+        // iPhone Safari can leave resume() pending until the next tap.
+        // Wait a moment, then leave the Play button as the next step.
+        await Promise.race([
+          ctx.resume(),
+          new Promise((resolve) => setTimeout(resolve, 400)),
+        ]);
+      } catch {
+        // the Play button is the fallback if the browser still blocks sound
+      }
     }
     // A newer play or stop may have happened while the context resumed.
     if (playToken !== token) return;
+    if (ctx.state !== "running") return;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
@@ -454,6 +530,7 @@ export default function Home() {
     const ex = SAVED_EXAMPLES[id];
     try {
       const ctx = ensureCtx();
+      setAudioSession("playback");
       const [origBuf, begBuf, afterBuf] = await Promise.all([
         fetchDecode(ctx, ex.before.originalUrl),
         fetchDecode(ctx, ex.before.beginnerUrl),
@@ -571,6 +648,8 @@ export default function Home() {
     setFixedLostIndices([]);
     setFixedError("");
     setFixedNote("");
+    setFixedCanRetry(false);
+    setFixedSlow(false);
   }
 
   // Changing level, fixing a word or recording again clears the old
@@ -606,6 +685,12 @@ export default function Home() {
     filteredRef.current = null;
     sampleRateRef.current = 0;
     englishRef.current = null;
+    setCanRetryBefore(false);
+    setBeforeSlow(false);
+    setFixedCanRetry(false);
+    setFixedSlow(false);
+    setFixSlow(false);
+    setFixMessage("");
   }
 
   async function startRecording() {
@@ -627,7 +712,6 @@ export default function Home() {
       return;
     }
     setSessionBlocked(false);
-    resetResult();
     // Create and unlock the AudioContext in this tap before any await, so
     // iPhone Safari allows the result to play afterwards.
     ensureCtx();
@@ -635,14 +719,20 @@ export default function Home() {
     // so the sentence-start name check is ready when the result appears.
     void loadEnglishWords().catch(() => {});
     if (isLocal && fixture) {
+      resetResult();
       setStep("working");
       await runFixture();
       return;
     }
+    const prevStep: Step = step === "recording" ? "ready" : step;
+    setAudioSession("play-and-record");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { autoGainControl: true, channelCount: 1 },
       });
+      // The microphone opened: only now clear the previous result. If the
+      // microphone is blocked, the teacher keeps what they already had.
+      resetResult();
       streamRef.current = stream;
       startMeter(stream);
       const mimeType = pickMimeType();
@@ -677,7 +767,7 @@ export default function Home() {
       stopMeter();
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
-      setStep("ready");
+      setStep(prevStep);
       setError(friendlyMicError(err));
     }
   }
@@ -692,13 +782,18 @@ export default function Home() {
   // Compute the chosen level's playback buffer from the cached recording
   // and 350 Hz-filtered copy, all in the browser: no ElevenLabs call. If
   // nothing is lost at the level, the buffer is the original untouched.
-  function renderLevel(nextWords: Word[], lvl: LevelKey) {
+  function renderLevel(
+    nextWords: Word[],
+    lvl: LevelKey,
+    knownList: string[] = knownWords,
+  ) {
     const mono = monoRef.current;
     const filtered = filteredRef.current;
     const sampleRate = sampleRateRef.current;
     const ctx = ctxRef.current;
     if (!mono || !filtered || !sampleRate || !ctx || !originalRef.current) return;
-    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current);
+    const knownForms = savedId ? null : knownWordForms(knownList);
+    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current, knownForms);
     setLostIndices(report.indices);
     if (report.lost.length === 0) {
       levelBufferRef.current = originalRef.current;
@@ -716,7 +811,7 @@ export default function Home() {
   function selectLevel(next: LevelKey) {
     if (savedId || step !== "result" || next === level || words.length === 0) return;
     const prevLost = lostIndices;
-    const newLost = lostWordsAtLevel(words, next, englishRef.current).indices;
+    const newLost = lostWordsAtLevel(words, next, englishRef.current, activeKnownForms).indices;
     clearFix();
     setLevel(next);
     // Words lost at the previous level but not at this one came back.
@@ -784,6 +879,7 @@ export default function Home() {
     const sampleRate = decoded.sampleRate;
     if (mono.length / sampleRate < MIN_SECONDS) {
       setError(TOO_SHORT);
+      setCanRetryBefore(false);
       setStep("ready");
       return;
     }
@@ -792,7 +888,30 @@ export default function Home() {
     originalRef.current = original;
     monoRef.current = mono;
     sampleRateRef.current = sampleRate;
+    await transcribeAndShow(mono, sampleRate, isFixture);
+  }
 
+  // Retry the same recording after a network or service failure, so the
+  // teacher never has to record again.
+  function retryBefore() {
+    const mono = monoRef.current;
+    const sampleRate = sampleRateRef.current;
+    if (!mono || !sampleRate) return;
+    setError("");
+    setNote("");
+    setCanRetryBefore(false);
+    setBeforeSlow(false);
+    setStep("working");
+    void transcribeAndShow(mono, sampleRate, false);
+  }
+
+  async function transcribeAndShow(
+    mono: Float32Array<ArrayBuffer>,
+    sampleRate: number,
+    isFixture: boolean,
+  ) {
+    setCanRetryBefore(false);
+    setBeforeSlow(false);
     let nextWords: Word[];
     if (isFixture) {
       // Local test mode: the saved example's timings, no microphone, no
@@ -813,22 +932,33 @@ export default function Home() {
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setError(NO_INTERNET);
+        setCanRetryBefore(true);
         setStep("ready");
         return;
       }
 
+      const slowTimer = setTimeout(() => setBeforeSlow(true), SLOW_NOTE_AFTER_MS);
       let res: Response;
       try {
-        res = await fetch("/api/transcribe", {
-          method: "POST",
-          headers: { "Content-Type": "audio/wav" },
-          body: wav,
-        });
-      } catch {
-        setError(NO_INTERNET);
+        res = await fetchWithTimeout(
+          "/api/transcribe",
+          {
+            method: "POST",
+            headers: { "Content-Type": "audio/wav" },
+            body: wav,
+          },
+          TRANSCRIBE_TIMEOUT_MS,
+        );
+      } catch (err) {
+        clearTimeout(slowTimer);
+        setBeforeSlow(false);
+        setError(isAbortError(err) ? SLOW_CONNECTION : NO_INTERNET);
+        setCanRetryBefore(true);
         setStep("ready");
         return;
       }
+      clearTimeout(slowTimer);
+      setBeforeSlow(false);
       let json: {
         text?: string;
         words?: Word[];
@@ -843,13 +973,16 @@ export default function Home() {
       if (!res.ok) {
         if (res.status === 413 || res.status === 400) {
           setError(String(json.error ?? "").includes("15") ? TOO_LONG : UNREADABLE);
+          setCanRetryBefore(false);
         } else if (
           json.fallback === "saved-examples" &&
           typeof json.error === "string"
         ) {
           setError(json.error);
+          setCanRetryBefore(false);
         } else {
           setError(SERVICE_FAILED);
+          setCanRetryBefore(true);
         }
         setStep("ready");
         return;
@@ -857,6 +990,7 @@ export default function Home() {
       nextWords = Array.isArray(json.words) ? json.words : [];
       if (!String(json.text ?? "").trim() || nextWords.length === 0) {
         setError(NO_SPEECH);
+        setCanRetryBefore(false);
         setStep("ready");
         return;
       }
@@ -928,6 +1062,41 @@ export default function Home() {
     renderLevel(next, level);
   }
 
+  // "My class knows this": unmuffles this word and its other forms right
+  // away. Remembered in this browser only; saved examples ignore it.
+  function markKnown() {
+    if (editing === null) return;
+    const target = cleanWord(words[editing].word);
+    if (!target) return;
+    const next = addKnownWord(window.localStorage, knownWords, target);
+    clearFix();
+    setKnownWords(next);
+    setReturnedIndices([]);
+    setEditing(null);
+    setEditText("");
+    renderLevel(words, level, next);
+  }
+
+  function unmarkKnown() {
+    if (editing === null) return;
+    const target = cleanWord(words[editing].word);
+    const next = removeKnownWord(window.localStorage, knownWords, target);
+    clearFix();
+    setKnownWords(next);
+    setReturnedIndices([]);
+    setEditing(null);
+    setEditText("");
+    renderLevel(words, level, next);
+  }
+
+  function undoKnown(word: string) {
+    const next = removeKnownWord(window.localStorage, knownWords, word);
+    clearFix();
+    setKnownWords(next);
+    setReturnedIndices([]);
+    renderLevel(words, level, next);
+  }
+
   function saveEdit() {
     if (editing === null) return;
     const parts = editText.trim().split(/\s+/).filter(Boolean);
@@ -968,6 +1137,8 @@ export default function Home() {
     clearFixedRecording();
     const token = ++fixTokenRef.current;
     setFixState("loading");
+    setFixSlow(false);
+    setFixMessage("");
     setFixResult(null);
     setFixOptionIndex(0);
     setOwnText("");
@@ -982,13 +1153,20 @@ export default function Home() {
       .map((w) => w.word.replace(/[^A-Za-z']/g, ""));
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
+    const slowTimer = setTimeout(() => setFixSlow(true), FIX_SLOW_AFTER_MS);
     try {
       const res = await fetch("/api/fix", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // 7 s: the server returns the best version so far instead of
         // starting another round.
-        body: JSON.stringify({ sentence, level, names, deadlineMs: 7000 }),
+        body: JSON.stringify({
+          sentence,
+          level,
+          names,
+          known: knownWords,
+          deadlineMs: 7000,
+        }),
         signal: controller.signal,
       });
       let json: Partial<FixResult> & { error?: string } = {};
@@ -1002,6 +1180,11 @@ export default function Home() {
         // Fix it failed or is capped: keep the teacher's result on screen
         // and let them write their own simpler sentence.
         setFixState("own");
+        setFixMessage(
+          typeof json.error === "string" && json.error
+            ? json.error
+            : "Suggestions are resting. Try your own simpler sentence.",
+        );
         setOwnText("");
         setOwnLost([]);
         return;
@@ -1009,23 +1192,37 @@ export default function Home() {
       setFixResult(json as FixResult);
       setFixOptionIndex(0);
       setFixState("done");
-    } catch {
+    } catch (err) {
       if (token !== fixTokenRef.current) return;
       setFixState("own");
+      setFixMessage(
+        isAbortError(err)
+          ? "Fix it is taking longer than usual. Try again, or write your own simpler sentence."
+          : typeof navigator !== "undefined" && navigator.onLine === false
+            ? "No internet connection. Check your connection and try again, or write your own simpler sentence."
+            : "Fix it isn't responding right now. Try again, or write your own simpler sentence.",
+      );
       setOwnText("");
       setOwnLost([]);
     } finally {
       clearTimeout(timer);
+      clearTimeout(slowTimer);
+      setFixSlow(false);
     }
   }
 
-  function renderFixed(nextWords: Word[], lvl: LevelKey) {
+  function renderFixed(
+    nextWords: Word[],
+    lvl: LevelKey,
+    knownList: string[] = knownWords,
+  ) {
     const mono = fixedMonoRef.current;
     const filtered = fixedFilteredRef.current;
     const sampleRate = fixedSampleRateRef.current;
     const ctx = ctxRef.current;
     if (!mono || !filtered || !sampleRate || !ctx || !fixedOriginalRef.current) return;
-    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current);
+    const knownForms = savedId ? null : knownWordForms(knownList);
+    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current, knownForms);
     setFixedLostIndices(report.indices);
     if (report.lost.length === 0) {
       fixedLevelBufferRef.current = fixedOriginalRef.current;
@@ -1045,6 +1242,7 @@ export default function Home() {
       tokens.map((word) => ({ word })),
       level,
       englishRef.current,
+      activeKnownForms,
     );
     setOwnLost(report.lost.map((l: { word: string }) => l.word));
   }
@@ -1053,7 +1251,7 @@ export default function Home() {
     const text = ownText.replace(/\s+/g, " ").trim();
     if (!text) return;
     const tokens = text.split(" ").map((word) => ({ word }));
-    const report = lostWordsAtLevel(tokens, level, englishRef.current);
+    const report = lostWordsAtLevel(tokens, level, englishRef.current, activeKnownForms);
     const option: FixResult = {
       suggestion: text,
       hints: [],
@@ -1073,13 +1271,14 @@ export default function Home() {
   async function startFixedRecording(override?: FixResult) {
     if (!override && fixState !== "done") return;
     stopPlayback();
-    clearFixedRecording();
-    const token = fixedTokenRef.current;
     setFixedError("");
     setFixedNote("");
     ensureCtx();
+    setAudioSession("play-and-record");
     void loadEnglishWords().catch(() => {});
     if (isLocal && fixture) {
+      clearFixedRecording();
+      const token = fixedTokenRef.current;
       setFixedStep("working");
       try {
         const ctx = ensureCtx();
@@ -1094,52 +1293,57 @@ export default function Home() {
       }
       return;
     }
+    const attempt = fixedTokenRef.current;
+    const prevStep = fixedStep;
+    let stream: MediaStream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { autoGainControl: true, channelCount: 1 },
       });
-      if (token !== fixedTokenRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      fixedStreamRef.current = stream;
-      startMeter(stream);
-      const mimeType = pickMimeType();
-      fixedMimeRef.current = mimeType;
-      let recorder: MediaRecorder;
-      try {
-        recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType })
-          : new MediaRecorder(stream);
-      } catch {
-        recorder = new MediaRecorder(stream);
-      }
-      fixedRecorderRef.current = recorder;
-      fixedChunksRef.current = [];
-      fixedStoppedAtLimitRef.current = false;
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) fixedChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => void finishFixedRecording(token);
-      recorder.start();
-      setFixedElapsed(0);
-      setFixedStep("recording");
-      fixedTickRef.current = setInterval(() => {
-        setFixedElapsed((e) => Math.min(MAX_SECONDS, Math.round((e + 0.1) * 10) / 10));
-      }, 100);
-      fixedLimitTimerRef.current = setTimeout(() => {
-        fixedStoppedAtLimitRef.current = true;
-        const rec = fixedRecorderRef.current;
-        if (rec && rec.state !== "inactive") rec.stop();
-      }, MAX_SECONDS * 1000);
     } catch (err) {
-      stopMeter();
-      if (token !== fixedTokenRef.current) return;
-      fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
-      fixedStreamRef.current = null;
-      setFixedStep("idle");
+      if (attempt !== fixedTokenRef.current) return;
+      // Keep any previous result on screen; only show the mic message.
       setFixedError(friendlyMicError(err));
+      if (prevStep === "working" || prevStep === "recording") setFixedStep("idle");
+      return;
     }
+    if (attempt !== fixedTokenRef.current) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    // The microphone opened: only now replace the previous after recording.
+    clearFixedRecording();
+    const token = fixedTokenRef.current;
+    fixedStreamRef.current = stream;
+    startMeter(stream);
+    const mimeType = pickMimeType();
+    fixedMimeRef.current = mimeType;
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+    fixedRecorderRef.current = recorder;
+    fixedChunksRef.current = [];
+    fixedStoppedAtLimitRef.current = false;
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) fixedChunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => void finishFixedRecording(token);
+    recorder.start();
+    setFixedElapsed(0);
+    setFixedStep("recording");
+    fixedTickRef.current = setInterval(() => {
+      setFixedElapsed((e) => Math.min(MAX_SECONDS, Math.round((e + 0.1) * 10) / 10));
+    }, 100);
+    fixedLimitTimerRef.current = setTimeout(() => {
+      fixedStoppedAtLimitRef.current = true;
+      const rec = fixedRecorderRef.current;
+      if (rec && rec.state !== "inactive") rec.stop();
+    }, MAX_SECONDS * 1000);
   }
 
   function stopFixedRecording() {
@@ -1205,6 +1409,34 @@ export default function Home() {
       setFixedStep("idle");
       return;
     }
+    const original = ctx.createBuffer(1, mono.length, sampleRate);
+    original.copyToChannel(mono, 0);
+    fixedOriginalRef.current = original;
+    fixedMonoRef.current = mono;
+    fixedSampleRateRef.current = sampleRate;
+    await transcribeFixedAndShow(mono, sampleRate, isFixture, token);
+  }
+
+  function retryFixed() {
+    const mono = fixedMonoRef.current;
+    const sampleRate = fixedSampleRateRef.current;
+    if (!mono || !sampleRate) return;
+    setFixedError("");
+    setFixedNote("");
+    setFixedCanRetry(false);
+    setFixedSlow(false);
+    setFixedStep("working");
+    void transcribeFixedAndShow(mono, sampleRate, false, fixedTokenRef.current);
+  }
+
+  async function transcribeFixedAndShow(
+    mono: Float32Array<ArrayBuffer>,
+    sampleRate: number,
+    isFixture: boolean,
+    token: number,
+  ) {
+    setFixedCanRetry(false);
+    setFixedSlow(false);
     let nextWords: Word[];
     if (isFixture) {
       nextWords = FIXTURE_WORDS;
@@ -1221,22 +1453,33 @@ export default function Home() {
       const wav = encodeWav(upRendered.getChannelData(0), 16000);
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setFixedError(NO_INTERNET);
+        setFixedCanRetry(true);
         setFixedStep("idle");
         return;
       }
+      const slowTimer = setTimeout(() => setFixedSlow(true), SLOW_NOTE_AFTER_MS);
       let res: Response;
       try {
-        res = await fetch("/api/transcribe", {
-          method: "POST",
-          headers: { "Content-Type": "audio/wav" },
-          body: wav,
-        });
-      } catch {
+        res = await fetchWithTimeout(
+          "/api/transcribe",
+          {
+            method: "POST",
+            headers: { "Content-Type": "audio/wav" },
+            body: wav,
+          },
+          TRANSCRIBE_TIMEOUT_MS,
+        );
+      } catch (err) {
+        clearTimeout(slowTimer);
+        setFixedSlow(false);
         if (token !== fixedTokenRef.current) return;
-        setFixedError(NO_INTERNET);
+        setFixedError(isAbortError(err) ? SLOW_CONNECTION : NO_INTERNET);
+        setFixedCanRetry(true);
         setFixedStep("idle");
         return;
       }
+      clearTimeout(slowTimer);
+      setFixedSlow(false);
       let json: {
         text?: string;
         words?: Word[];
@@ -1252,13 +1495,16 @@ export default function Home() {
       if (!res.ok) {
         if (res.status === 413 || res.status === 400) {
           setFixedError(String(json.error ?? "").includes("15") ? TOO_LONG : UNREADABLE);
+          setFixedCanRetry(false);
         } else if (
           json.fallback === "saved-examples" &&
           typeof json.error === "string"
         ) {
           setFixedError(json.error);
+          setFixedCanRetry(false);
         } else {
           setFixedError(SERVICE_FAILED);
+          setFixedCanRetry(true);
         }
         setFixedStep("idle");
         return;
@@ -1266,16 +1512,12 @@ export default function Home() {
       nextWords = Array.isArray(json.words) ? json.words : [];
       if (!String(json.text ?? "").trim() || nextWords.length === 0) {
         setFixedError(NO_SPEECH);
+        setFixedCanRetry(false);
         setFixedStep("idle");
         return;
       }
     }
     if (token !== fixedTokenRef.current) return;
-    const original = ctx.createBuffer(1, mono.length, sampleRate);
-    original.copyToChannel(mono, 0);
-    fixedOriginalRef.current = original;
-    fixedMonoRef.current = mono;
-    fixedSampleRateRef.current = sampleRate;
 
     const filterOff = new OfflineAudioContext(1, mono.length, sampleRate);
     const fBuf = filterOff.createBuffer(1, mono.length, sampleRate);
@@ -1465,9 +1707,16 @@ export default function Home() {
             </button>
           </>
         ) : (
-          <p className="working-text" aria-live="polite">
-            Turning your new sentence into text…
-          </p>
+          <>
+            <p className="working-text" aria-live="polite">
+              Turning your new sentence into text…
+            </p>
+            {fixedSlow && (
+              <p className="small" role="status">
+                Still working… slow connections can take a little longer.
+              </p>
+            )}
+          </>
         )}
       </main>
     );
@@ -1529,6 +1778,17 @@ export default function Home() {
             <div className="message" role="alert">
               <p>{error}</p>
               <p>
+                {canRetryBefore && (
+                  <>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={retryBefore}
+                    >
+                      Try again with this recording
+                    </button>{" "}
+                  </>
+                )}
                 <button
                   type="button"
                   className="link-btn"
@@ -1581,6 +1841,11 @@ export default function Home() {
               ? "Loading the saved example…"
               : "Turning your recording into text…"}
           </p>
+          {beforeSlow && !exampleLoading && (
+            <p className="small" role="status">
+              Still working… slow connections can take a little longer.
+            </p>
+          )}
         </section>
       )}
 
@@ -1632,6 +1897,21 @@ export default function Home() {
                     <button type="button" onClick={markAsName}>
                       {w.name ? "Not a name" : "This is a name"}
                     </button>
+                    {(lostIndices.includes(i) ||
+                      isKnownWord(w.word, activeKnownForms)) && (
+                      <button
+                        type="button"
+                        onClick={
+                          isKnownWord(w.word, activeKnownForms)
+                            ? unmarkKnown
+                            : markKnown
+                        }
+                      >
+                        {isKnownWord(w.word, activeKnownForms)
+                          ? "My class doesn't know this"
+                          : "My class knows this"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1662,7 +1942,13 @@ export default function Home() {
                   key={`${w.word}-${i}`}
                   type="button"
                   className={cls.join(" ")}
-                  title={w.name ? "Name — never muffled" : undefined}
+                  title={
+                    w.name
+                      ? "Name — never muffled"
+                      : isKnownWord(w.word, activeKnownForms)
+                        ? "Your class knows this"
+                        : undefined
+                  }
                   onClick={() => startEdit(i)}
                 >
                   {w.word}
@@ -1681,6 +1967,24 @@ export default function Home() {
               Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
             </p>
           )}
+          {!savedId && knownWords.length > 0 && (
+            <p className="small">
+              Your class knows:{" "}
+              {knownWords.map((w, i) => (
+                <Fragment key={`${w}-${i}`}>
+                  {i > 0 ? ", " : ""}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    aria-label={`Undo: your class knows ${w}`}
+                    onClick={() => undoKnown(w)}
+                  >
+                    {w} (undo)
+                  </button>
+                </Fragment>
+              ))}
+            </p>
+          )}
           {allClear && (
             <div className="clear-block">
               <p>Nice and clear!</p>
@@ -1689,6 +1993,12 @@ export default function Home() {
                   Try a harder one: {TEST_SENTENCES[0].sentence}
                 </p>
               )}
+            </div>
+          )}
+
+          {error && (
+            <div className="message" role="alert">
+              <p>{error}</p>
             </div>
           )}
 
@@ -1762,14 +2072,19 @@ export default function Home() {
 
           {fixState === "loading" && (
             <p className="working-text" aria-live="polite">
-              Finding simpler words… this can take a few seconds.
+              {fixSlow
+                ? "Still working… Fix it can take a few more seconds on a slow connection."
+                : "Finding simpler words… this can take a few seconds."}
             </p>
           )}
 
           {fixState === "own" && (
             <>
               <div className="message" role="alert">
-                <p>Suggestions are resting. Try your own simpler sentence.</p>
+                <p>
+                  {fixMessage ||
+                    "Suggestions are resting. Try your own simpler sentence."}
+                </p>
               </div>
               <label htmlFor="own-sentence" className="label">
                 Your simpler sentence
@@ -1797,6 +2112,13 @@ export default function Home() {
                   onClick={startOwnRecording}
                 >
                   Now say it yourself
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void runFixIt()}
+                >
+                  Try Fix it again
                 </button>
                 <button type="button" className="ghost" onClick={() => clearFix()}>
                   Back
@@ -1855,6 +2177,17 @@ export default function Home() {
                 <div className="message" role="alert">
                   <p>{fixedError}</p>
                   <p>
+                    {fixedCanRetry && (
+                      <>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={retryFixed}
+                        >
+                          Try again with this recording
+                        </button>{" "}
+                      </>
+                    )}
                     <button
                       type="button"
                       className="link-btn"
@@ -1966,6 +2299,22 @@ export default function Home() {
           {fixedError && (
             <div className="message" role="alert">
               <p>{fixedError}</p>
+              {fixedCanRetry && (
+                <p>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={retryFixed}
+                  >
+                    Try again with this recording
+                  </button>
+                </p>
+              )}
+            </div>
+          )}
+          {error && (
+            <div className="message" role="alert">
+              <p>{error}</p>
             </div>
           )}
           <div className="controls">

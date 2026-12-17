@@ -22,7 +22,7 @@ Work happens one ticket at a time, from `docs/tickets/`. Decisions below were ag
 
 A web page. A new English teacher records one instruction. The page plays their own recording back, with the words a learner would not know muffled. One button then suggests a simpler version.
 
-**User:** a new English teacher, preparing a lesson.
+**User:** a new English teacher, preparing a lesson. It is for rehearsing before class, not for use during class.
 
 ### The demo path
 
@@ -42,13 +42,13 @@ This is the whole product. Anything that does not serve it is out of scope.
 - **The pain:** teachers think they are being clear, and students are lost. Teachers are told to use simpler words, but they can't hear which words are the problem.
 - **The insight:** the words a beginner loses are often the ones that matter. In the demo sentence, a beginner loses only 4 of 14 words, but those 4 include what to pick up and where it is.
 - **The feeling we want:** "Oh no, is that what they hear?" Then: "I can fix that."
-- **Supporting study:** in one reading study, no learner understood a text well enough when one word in five was unknown. Source: https://www.cambridge.org/core/product/DFCA6605076705D5762C98F286D16B27
+- **Supporting studies, stated honestly:** Hu and Nation (2000) was a reading study: no learner understood a text well enough when one word in five was unknown. Van Zeeland and Schmitt (2013) was a listening study using informal stories. Neither is a rule for classrooms; do not present 95% as a classroom target. Source: https://www.cambridge.org/core/product/DFCA6605076705D5762C98F286D16B27
 
 ### What already exists
 
 - Gibberish videos such as *Skwerl* show how English sounds to outsiders. They are fixed videos, not your own sentence.
 - Blog posts and research swap hard words for nonsense in **text**.
-- A quick search found no tool that does this to your own speech. That is not proof that none exists.
+- I couldn't find a tool that does this for what you say out loud. That is not proof that none exists.
 
 ## How
 
@@ -81,6 +81,7 @@ API keys stay on the server (Vercel environment). Never send them to the browser
 - Names and numbers are never lost. A word at the start of a sentence that is in neither the CEFR-J list nor the English word list (SCOWL, lowercase words only, loaded on demand) is treated as a name ("Srinivas is late to class"). A word missing from CEFR-J that is a normal English word (worksheet, skim, jot, swap, erase) still counts as lost. The teacher can also tap any word and choose "This is a name" to mark it as a name (never lost at any level); tapping again offers "Not a name".
 - A word missing from the list counts as lost. The allow-list holds only modern words that beginners now know but the CEFR-J 1.5 list (built for 2018 course books) marks as hard or omits, shown wrong by the ticket 03 test run (16 Dec 2026): **laptop** (B2 in the list), **app** (missing), **website** (A2), **online** (A2), **wifi** (missing). Their plurals resolve through base forms. email, internet and okay are already A1 in the list, so they are not on it. Add a word only if a real test shows that marking it lost is clearly wrong.
 - **Known gap:** knowing "hand" and "in" does not mean knowing "hand in". Do not try to solve this now. Say so in Limits.
+- **Teacher override:** the teacher can tap a lost word and choose "My class knows this". That unmuffles and unblurs the word right away, updates the count, and covers its other forms (cut, cutting). It is easy to undo, remembered in this browser only (localStorage), mentioned in the privacy note, and Fix it and the "after" result treat the word as known. Saved examples always start in their original state.
 
 Checked results, to use as test cases (these sentences are code test cases, not the saved examples):
 
@@ -172,6 +173,8 @@ Keep a running `docs/nexus-log.md`: date, slice, what Nexus did, which model ser
 ## Limits to state openly
 
 This is a simulation. Real learners differ, and their first language matters. A word list can't tell you exactly what someone understands. Say "simulates" or "may hear". Never say "exactly what they hear".
+
+Half Heard checks single words and can miss phrases like "go ahead", where each word is easy on its own. Hu and Nation (2000) was a reading study, and Van Zeeland and Schmitt (2013) was a listening study using informal stories; neither gives a 95% rule for classrooms. It is for rehearsing before class, not for use during class.
 
 ## Credits
 

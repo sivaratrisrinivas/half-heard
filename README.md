@@ -102,7 +102,8 @@ This is a simulation. Real learners differ, and their first language matters. A 
 - Your recording goes to our server and to ElevenLabs (Scribe) to be turned into text. Audio lives in server memory for one request only, is never written to disk by us, and is never logged. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026).
 - Fix it sends only the text of your sentence to Fireworks.
 - To limit use, we keep a scrambled visitor code made from your IP address for a short time. The code doesn't show your IP address, and it is deleted automatically (the longest any visitor key is kept is 1 hour). Recordings and sentences are never stored in Redis.
-- Known gap: knowing "hand" and "in" does not mean knowing "hand in".
+- Words you mark "My class knows this" are remembered in this browser only (local storage). They are sent to our server with a Fix it request so suggestions skip them, and nowhere else.
+- Known gap: knowing "hand" and "in" does not mean knowing "hand in". Half Heard checks single words and can miss phrases like "go ahead".
 
 ## Credits
 

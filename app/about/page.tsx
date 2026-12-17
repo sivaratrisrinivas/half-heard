@@ -26,12 +26,31 @@ export default function About() {
           lost. Then it suggests a simpler version and lets you record that in
           your own voice.
         </p>
+        <p>
+          I couldn&rsquo;t find a tool that does this for what you say out loud.
+          Half Heard is for rehearsing a lesson before class, not for use during
+          class.
+        </p>
 
         <h2>This is a simulation</h2>
         <p>
           Real learners differ, and their first language matters. A word list
           can&rsquo;t tell you what any one learner understands. Half Heard
           simulates how a beginner may hear you.
+        </p>
+        <p>
+          Half Heard checks single words against a word list. It can miss
+          phrases like &ldquo;go ahead&rdquo;, where each word is easy on its
+          own.
+        </p>
+
+        <h2>Where the 95% idea comes from</h2>
+        <p>
+          Hu and Nation (2000) was a study of reading. Van Zeeland and Schmitt
+          (2013) was a study of listening using informal stories. Both looked at
+          how many unknown words readers or listeners can carry, but neither
+          gives a 95% rule for classrooms. Half Heard uses the idea that a few
+          unknown words can carry a lot of meaning, not a classroom target.
         </p>
 
         <h2>What happens to your recording</h2>
@@ -45,6 +64,11 @@ export default function About() {
           To limit use, we keep a scrambled visitor code made from your IP
           address for a short time. The code doesn&rsquo;t show your IP address,
           and it is deleted automatically.
+        </p>
+        <p>
+          Words you mark &ldquo;My class knows this&rdquo; are remembered in
+          this browser only (local storage). They are sent to our server with a
+          Fix it request so suggestions skip them, and nowhere else.
         </p>
 
         <h2>Credits</h2>
