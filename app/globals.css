@@ -650,6 +650,24 @@ a {
     gap: 0.9rem;
   }
 
+  /* First screen: bigger headline and buttons on laptop. */
+  .tagline {
+    font-size: clamp(3.2rem, 5.8vw, 5.5rem);
+    max-width: 16ch;
+  }
+
+  .start .primary {
+    font-size: 1.5rem;
+    padding: 1.05rem 2.6rem;
+    min-height: 4rem;
+  }
+
+  .start .ghost {
+    font-size: 1.25rem;
+    padding: 0.95rem 1.9rem;
+    min-height: 3.7rem;
+  }
+
   /* The sentence fills the laptop screen. */
   .word {
     font-size: clamp(2.75rem, 5.4vw, 4.75rem);

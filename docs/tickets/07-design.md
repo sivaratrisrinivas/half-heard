@@ -29,7 +29,7 @@ While recording the new version, Srinivas couldn't remember if the word was "ach
 
 ## Out of scope
 
-New features, changing how levels, blur or Fix it work, share clip export (ticket 08), dog mode.
+New features, changing how levels, blur or Fix it work, share clip export (ticket 09), dog mode.
 
 ## What changed (17 Dec 2026)
 
@@ -59,4 +59,17 @@ New features, changing how levels, blur or Fix it work, share clip export (ticke
 - **Done:** final look and copy across all states; About page; self-hosted font; screenshots saved.
 - **Verified:** lint 0 errors, build pass, `test-word-levels.mjs`, `test-no-storage.mjs`, `check-muffle.mjs` pass. Browser run of the full flow at phone and laptop sizes (34 screenshots), no horizontal overflow, one primary button per screen, clear-ending check (logo sharpens, 4 → 0), back-to-back playback sharpening the Before sentence, reduce-motion transitions 0 s. `test-fix-it.mjs` live run against the unchanged server code: 0 request errors, 2 fallbacks, 31/40 fewer lost words (target 34), 1/40 over two kept (target 0), average 4.24 s — same live-model variance noted in ticket 06.
 - **Left / notes:** no live microphone test on a real phone for the new layout yet (flow logic unchanged; the same handlers run). Vercel auto-deploys on push.
-- **Exact next step:** ticket 08 Share clip, using this look (board green, Atkinson Hyperlegible, highlighter yellow, Half sharp / Heard blurred) and the compare ending as the final beat.
+- **Exact next step:** ticket 08 Polish and limits.
+
+## Close-out (17 Dec 2026)
+
+- **Final fixes:** the compare closing line follows the hint (scissors: "you're holding it up", stomach: "you're pointing to it", otherwise "you're showing it"); when nothing is lost at a level only "Nice and clear!" shows (no "may miss 0 of 14 words"); the first screen's headline and buttons are bigger on laptop; every sentence starts with a capital letter (fixture words, test notes, hints, suggestions).
+- **Event rules:** BRIEF.md, CLAUDE.md and ticket 10 updated — deadline Monday 21 Dec 2026, 10:29 AM IST, submit by Sunday 20 Dec 2026, 10 PM IST; project description 180 characters at most; demo video real human voice only, no AI voiceover; two redacted Nexus screenshots (Analytics > Usage, and Savings).
+- **Ticket order:** Polish and limits is now 08, Share clip 09, Package 10; files renamed and references updated.
+- **Verified:** lint 0 errors, build pass, `test-word-levels.mjs`, `test-no-storage.mjs`, `check-muffle.mjs` pass; browser checks at phone and laptop sizes; screenshots refreshed.
+
+## Handoff (17 Dec 2026, Design closed)
+
+- **Done:** Design ticket closed with the four small fixes, updated event rules and renumbered tickets.
+- **Left:** no live microphone test on a real phone for the new layout yet; Vercel auto-deploys on push.
+- **Exact next step:** ticket 08 Polish and limits (loading states, error messages, per-visitor limits, privacy note, saved examples); then ticket 09 Share clip using this look and the compare ending as the final beat.

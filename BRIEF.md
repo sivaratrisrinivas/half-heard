@@ -10,7 +10,7 @@ Work happens one ticket at a time, from `docs/tickets/`. Decisions below were ag
 | | |
 |---|---|
 | Event | Fireworks Ultra-fast Buildathon, Indie track. Open-weight models apply to the coding agent (via Nexus) and to Fix it, not to speech to text — Srinivas is checking this with the organisers (16 Dec 2026), so the speech-to-text code stays in one file that is easy to swap |
-| Deadline | Monday 21 Dec 2026, 1:29 PM IST (07:59 UTC). Target: submit by 10 AM IST |
+| Deadline | Monday 21 Dec 2026, 10:29 AM IST. We submit by Sunday 20 Dec 2026, 10 PM IST |
 | Feature freeze | Saturday 19 Dec, 6 PM IST |
 | Builder | One person, full time, using Claude Code through Fireworks Nexus |
 | Starting point | New repository. No existing audio or speech code |
@@ -149,8 +149,8 @@ Tickets live in `docs/tickets/`, one file each. Build one at a time, in order. E
 | 5 | **05 Levels and blur** | Three level buttons, blur in time with the audio; switching levels never replays stale audio | 2 h |
 | 6 | **06 Fix it** | Simpler sentence, code check, hints; record the fixed sentence and hear it muffled; 20 different sentences each give a passing fix or a clear hint | 4 h |
 | 7 | **07 Design** | Final look for the page on laptop and phone; the share clip uses this look | 4 h |
-| 8 | **08 Share clip** | Before-and-after file; the clip plays on X and on a phone | 3 h |
-| 9 | **09 Polish and limits** | Loading states, error messages, per-visitor limits, privacy note; the whole demo path runs 10 times, every failure written down | 4 h |
+| 8 | **08 Polish and limits** | Loading states, error messages, per-visitor limits, privacy note; the whole demo path runs 10 times, every failure written down | 4 h |
+| 9 | **09 Share clip** | Before-and-after file; the clip plays on X and on a phone | 3 h |
 | 10 | **10 Package** | README, write-up, video, usage proof; every submission item ready | Sunday |
 
 If time runs short, cut in this order: dog mode, the share clip, the Intermediate button.
@@ -158,10 +158,11 @@ If time runs short, cut in this order: dog mode, the share clip, the Intermediat
 ## Submission needs
 
 - Public GitHub repository, started during 14 to 20 December
+- Project description: 180 characters at most
 - Project overview: user, problem, approach
-- Demo video showing the app working with a real input, how Nexus was used, and the line "My favorite feature about Fireworks Nexus is..." with an example from this build
+- Demo video showing the app working with a real input, how Nexus was used, and the line "My favorite feature about Fireworks Nexus is..." with an example from this build. Real human voice only — no AI voiceover
 - Track, coding agent and Nexus model option
-- A redacted Nexus dashboard screenshot, sent privately
+- Two redacted Nexus screenshots, sent privately: Analytics > Usage, and Savings
 - A note on limits, and on which AI tools helped
 
 Keep a running `docs/nexus-log.md`: date, slice, what Nexus did, which model served it if shown, and one useful or surprising thing. The video needs real examples.

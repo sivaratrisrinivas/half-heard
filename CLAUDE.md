@@ -38,3 +38,10 @@ The app is not scaffolded yet. After scaffolding (Next.js + TypeScript, deployed
 - **Limits:** 15-second recordings, 2 live sessions per browser, simple per-visitor limits on ElevenLabs and Fireworks calls.
 - **Cut order if time runs short:** dog mode, then the share clip, then the Intermediate button.
 - Feature freeze: Saturday 19 Dec 2026, 6 PM IST. No new features after that, only fixes.
+
+## Event rules (updated 17 Dec 2026)
+
+- Deadline: Monday 21 Dec 2026, 10:29 AM IST. Submit by Sunday 20 Dec 2026, 10 PM IST.
+- Project description: 180 characters at most.
+- Demo video must use a real human voice. No AI voiceover.
+- Two redacted Nexus screenshots, sent privately: Analytics > Usage, and Savings.

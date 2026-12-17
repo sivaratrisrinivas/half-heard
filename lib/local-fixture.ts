@@ -10,7 +10,7 @@ export type FixtureWord = { word: string; start: number; end: number };
 export const FIXTURE_AUDIO_URL = "/saved-example/a-sentence-original.mp3";
 
 export const FIXTURE_WORDS: FixtureWord[] = [
-  { word: "could", start: 2.1, end: 2.82 },
+  { word: "Could", start: 2.1, end: 2.82 },
   { word: "you", start: 2.82, end: 3.06 },
   { word: "grab", start: 3.06, end: 3.42 },
   { word: "the", start: 3.42, end: 3.64 },

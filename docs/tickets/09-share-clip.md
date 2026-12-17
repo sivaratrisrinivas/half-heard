@@ -1,4 +1,4 @@
-# 08 — Share clip
+# 09 — Share clip
 
 Status: todo
 Time limit: 3 hours, hard stop. If MP4 export is not working by then, stop; Srinivas screen-records clips for X.

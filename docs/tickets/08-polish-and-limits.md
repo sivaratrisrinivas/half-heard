@@ -1,4 +1,4 @@
-# 09 — Polish and limits
+# 08 — Polish and limits
 
 Status: todo
 Time limit: 4 hours

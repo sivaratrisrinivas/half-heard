@@ -41,8 +41,27 @@ const normFixWord = (s: string) => s.toLowerCase().replace(/[^a-z']/g, "");
 
 const cleanWord = (s: string) => s.replace(/[^A-Za-z']/g, "");
 
+// Match the closing words to what the hint asks the teacher to do.
+function hintAction(hints: FixHint[], count: number) {
+  const pronoun = count === 1 ? "it" : "them";
+  const texts = hints.map((h) => h.hint.toLowerCase());
+  if (texts.length > 0 && texts.every((t) => /\bpoint\b/.test(t))) {
+    return `you're pointing to ${pronoun}`;
+  }
+  if (texts.length > 0 && texts.every((t) => /\bhold up\b/.test(t))) {
+    return `you're holding ${pronoun} up`;
+  }
+  return `you're showing ${pronoun}`;
+}
+
 // One plain line that says the result once.
-function compareLine(before: number, now: number, lost: string[], showing: boolean) {
+function compareLine(
+  before: number,
+  now: number,
+  lost: string[],
+  showing: boolean,
+  hints: FixHint[],
+) {
   if (now === 0) return "Nothing is left. It's clear!";
   if (now >= before) {
     return `Still ${now} ${now === 1 ? "word" : "words"} lost — try saying the simpler version again.`;
@@ -52,13 +71,11 @@ function compareLine(before: number, now: number, lost: string[], showing: boole
     names.length === 1
       ? names[0]
       : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  const tail = showing
-    ? now === 1
-      ? ", and you're pointing to it."
-      : ", and you're pointing to them."
-    : ".";
+  const tail = showing ? `, and ${hintAction(hints, now)}.` : ".";
   return `Only ${list} ${now === 1 ? "is" : "are"} left${tail}`;
 }
+
+const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 function missingLine(level: LevelKey, lost: number, total: number) {
   const who =
@@ -1516,9 +1533,11 @@ export default function Home() {
             })}
           </div>
 
-          <p className="sim-note">
-            {missingLine(level, lostIndices.length, words.length)}
-          </p>
+          {lostIndices.length > 0 && (
+            <p className="sim-note">
+              {missingLine(level, lostIndices.length, words.length)}
+            </p>
+          )}
           {returnedIndices.length > 0 && (
             <p className="small">
               Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
@@ -1526,7 +1545,7 @@ export default function Home() {
           )}
           {allClear && (
             <div className="clear-block">
-              <p>Nice and clear! Nothing is muffled at this level.</p>
+              <p>Nice and clear!</p>
               {level === 1 && (
                 <p className="small">
                   Try a harder one: {TEST_SENTENCES[0].sentence}
@@ -1632,7 +1651,7 @@ export default function Home() {
           {fixState === "done" && currentOption && (
             <>
               <p className="label">Try saying</p>
-              <p className="suggestion">{currentOption.suggestion}</p>
+              <p className="suggestion">{capFirst(currentOption.suggestion)}</p>
               <p className="stat">
                 {lostIndices.length} hard {lostIndices.length === 1 ? "word" : "words"} →{" "}
                 {currentOption.lost.length} {currentOption.lost.length === 1 ? "word" : "words"} at{" "}
@@ -1646,7 +1665,7 @@ export default function Home() {
                   <ul className="hints">
                     {currentOption.hints.map((h, i) => (
                       <li key={`${h.word}-${i}`}>
-                        <strong>{h.word}</strong>: {h.hint}
+                        <strong>{h.word}</strong>: {capFirst(h.hint)}
                       </li>
                     ))}
                   </ul>
@@ -1750,6 +1769,7 @@ export default function Home() {
               fixedLostIndices.length,
               fixedLostIndices.map((i) => fixedWords[i].word),
               allShown,
+              currentOption?.hints ?? [],
             )}
           </p>
           {fixedNote && <p className="small">{fixedNote}</p>}
