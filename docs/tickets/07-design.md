@@ -21,6 +21,11 @@ The page has its final, plain look on a laptop and a phone, and every control an
 - [ ] The page says "simulates" or "may hear", never "exactly what they hear"
 - [ ] Readable contrast and clear focus states for keyboard and phone users
 - [ ] Screenshots of the final look saved for the share clip and the README
+- [ ] While recording the new version, only the new sentence is shown, very large, and the old sentence is hidden
+
+## Finding from ticket 06 phone test (17 Dec 2026)
+
+While recording the new version, Srinivas couldn't remember if the word was "ache" or "hurts". During recording, show only the new sentence, very large, and hide the old one.
 
 ## Out of scope
 

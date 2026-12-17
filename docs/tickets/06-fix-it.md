@@ -1,6 +1,6 @@
 # 06 — Fix it
 
-Status: in progress (part 1 server side done, 17 Dec 2026; page side left)
+Status: done (17 Dec 2026; full journey passed on a phone with a real microphone)
 Time limit: 4 hours
 Depends on: 03 (the code check), 02 (the rough flow and Fireworks plumbing)
 
@@ -72,15 +72,16 @@ Strong sentence for the Fix it test and demo: "Srinivas is late to class because
 - **Now say it yourself**: second recorder → `/api/transcribe` → muffles the words actually said at the current level, audio-synced blur, Play button, honest compare line ("Before: 4 words lost. Now: 1, and you're showing it." / kind "not simpler yet" wording). Shares one playback token with the main player so two sounds never overlap.
 - Clearing: level change, word edit / name toggle, or new recording clears the suggestion and fixed recording; stale responses ignored by token. Fix it failure shows a message and the rest of the page still works.
 - Checks: lint 0 errors, build pass, `test-word-levels.mjs` pass, `test-no-storage.mjs` pass, `check-muffle.mjs` pass, `test-fix-it.mjs` 40 sentences: 0 request errors, 2 fallbacks, fewer lost words 33/40 (target 34), more than two kept 1/40 (target 0), average 4.14 s — live-model variance vs part 1 run (prompt/word rules unchanged). One-sentence check with `deadlineMs: 7000` returned 4 alternatives in 5.37 s.
-- Not yet hand-tested in a browser (Fix it on the real page, Now say it yourself with a real mic, phone).
+- Not yet hand-tested in a browser at the time of the part 2 session; Srinivas then ran the full journey on a phone with a real microphone (17 Dec 2026) and it passed. Live at https://half-heard.vercel.app, commit `305934b`.
+- Finding from the phone test, passed to ticket 07 Design: while recording the new version, Srinivas couldn't remember if it was "ache" or "hurts"; during recording the page should show only the new sentence, very large, and hide the old one.
 
-## Handoff (17 Dec 2026)
+## Handoff (17 Dec 2026, ticket done)
 
-- **Done:** Part 1, the server side — `/api/fix` (`app/api/fix/route.ts` + `lib/fix-it.mjs`), `allowedWordsAtLevel` export in `lib/word-levels.mjs`, and `scripts/test-fix-it.mjs` with 40 Beginner sentences (30 + 10 written after the prompt). Final run: 0 request errors, 1 fallback, fewer lost words 35/40, more than two kept 0/40, average 4.05 s; lint 0 errors, build pass, `test-no-storage.mjs` pass. Prompt tuning stopped. Committed and pushed as "Fix it: suggestions checked by word list".
-- **Known weak spots:** rows 14 (roundabout recipe), 27 (drops "museum"), 31 ("give your pencil a good point"); also row 34 is borderline.
-- **Left:** Part 2, the page side (plan above). Per-visitor limits for Fix it are ticket 09.
-- **Decisions made:** the model suggests and judges meaning only; the word list decides what is easy; equal lost count allowed only when original had ≤2 lost and every kept word has a valid hint; one retry after meaning rejection, then fallback to original with hints; rounds capped at 2 and 10 s deadline (Part 2 adds a 7 s "best so far" return on the page).
-- **Exact next step:** start a new session; build Part 2 against `POST /api/fix` with `{ sentence, level, names }`, using response fields `suggestion`, `hints`, `lost`, `unhintedLost`, `clear`, `fallback`, `message`, `rounds`, `seconds`, `model`.
+- **Done:** both parts. Server: `/api/fix` (`app/api/fix/route.ts` + `lib/fix-it.mjs`) with Fireworks `auto`, code word-list check, hint rules, meaning judge, fallback, plus part 2's optional `deadlineMs` (page sends 7000, returns best version so far instead of starting another round) and `alternatives[]` (up to 4 other code-valid good versions for Another version, no new request). Page: Fix it button, original + simpler version, "N hard words → M words", hints as actions, only-objects message, Another version, Now say it yourself recorder → `/api/transcribe` → muffled at the current level with synced blur and honest before/after line, clearing on level change / word fix / new recording, one playback token across both players. Prompt and word rules unchanged since part 1.
+- **Verified:** full journey passed on a phone with a real microphone (Srinivas, 17 Dec 2026). Lint 0 errors, build pass, `test-word-levels.mjs`, `test-no-storage.mjs`, `check-muffle.mjs` pass. `test-fix-it.mjs` 40 sentences: 0 request errors, 2 fallbacks, fewer lost words 33/40 (target 34), more than two kept 1/40 (target 0), average 4.14 s — live-model variance vs the part 1 run.
+- **Left / known weak spots:** prompt rows 14 (roundabout recipe), 27 (drops "museum"), 31 ("give your pencil a good point"), 34 borderline; live run still occasionally falls back. Per-visitor limits for Fix it are ticket 09. The recording-view finding (show only the new sentence, very large, hide the old one) is in ticket 07.
+- **Decisions made:** model suggests and judges meaning only; word list decides what is easy; equal lost count allowed only when original had ≤2 lost and every kept word has a valid hint; one retry after meaning rejection, then fallback; rounds capped at 2; page deadline 7 s with best-so-far return; alternatives come from the same request.
+- **Exact next step:** start a new session for ticket 07 Design (read its new finding first); mark ticket 07 in progress and build the final look, including showing only the new sentence very large while recording the new version.
 
 ## Out of scope
 
