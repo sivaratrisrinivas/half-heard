@@ -65,6 +65,15 @@ Strong sentence for the Fix it test and demo: "Srinivas is late to class because
 - If Fix it fails, the rest of the page still works.
 - Keep the look plain.
 
+## Session notes 4 (17 Dec 2026, part 2: page)
+
+- Page: **Fix it** button appears when words are lost at the chosen level; short waiting message; shows original + simpler version, "N hard words → M words at Level", hints as actions, "Your sentence is already good. Just show these." when the only lost words left are hinted objects and the count did not drop.
+- **Another version** cycles `alternatives[]` returned by the same `/api/fix` call (no new request); hidden when none are left. Server change only: optional `deadlineMs` (page sends 7000; server returns best code-checked version so far instead of starting another round or waiting for the judge) and `alternatives[]` (up to 4 other code-valid good versions). Prompt and word rules unchanged.
+- **Now say it yourself**: second recorder → `/api/transcribe` → muffles the words actually said at the current level, audio-synced blur, Play button, honest compare line ("Before: 4 words lost. Now: 1, and you're showing it." / kind "not simpler yet" wording). Shares one playback token with the main player so two sounds never overlap.
+- Clearing: level change, word edit / name toggle, or new recording clears the suggestion and fixed recording; stale responses ignored by token. Fix it failure shows a message and the rest of the page still works.
+- Checks: lint 0 errors, build pass, `test-word-levels.mjs` pass, `test-no-storage.mjs` pass, `check-muffle.mjs` pass, `test-fix-it.mjs` 40 sentences: 0 request errors, 2 fallbacks, fewer lost words 33/40 (target 34), more than two kept 1/40 (target 0), average 4.14 s — live-model variance vs part 1 run (prompt/word rules unchanged). One-sentence check with `deadlineMs: 7000` returned 4 alternatives in 5.37 s.
+- Not yet hand-tested in a browser (Fix it on the real page, Now say it yourself with a real mic, phone).
+
 ## Handoff (17 Dec 2026)
 
 - **Done:** Part 1, the server side — `/api/fix` (`app/api/fix/route.ts` + `lib/fix-it.mjs`), `allowedWordsAtLevel` export in `lib/word-levels.mjs`, and `scripts/test-fix-it.mjs` with 40 Beginner sentences (30 + 10 written after the prompt). Final run: 0 request errors, 1 fallback, fewer lost words 35/40, more than two kept 0/40, average 4.05 s; lint 0 errors, build pass, `test-no-storage.mjs` pass. Prompt tuning stopped. Committed and pushed as "Fix it: suggestions checked by word list".

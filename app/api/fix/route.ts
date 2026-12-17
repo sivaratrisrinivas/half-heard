@@ -24,10 +24,11 @@ export async function POST(req: Request) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return badRequest("We couldn't read that request.");
   }
-  const { sentence, level, names } = body as {
+  const { sentence, level, names, deadlineMs } = body as {
     sentence?: unknown;
     level?: unknown;
     names?: unknown;
+    deadlineMs?: unknown;
   };
 
   if (typeof sentence !== "string" || !sentence.trim()) {
@@ -60,6 +61,10 @@ export async function POST(req: Request) {
       sentence: clean,
       level: learnerLevel,
       names: markedNames,
+      deadlineMs:
+        typeof deadlineMs === "number" && Number.isFinite(deadlineMs)
+          ? deadlineMs
+          : undefined,
     });
     return Response.json(result);
   } catch (err) {

@@ -125,3 +125,13 @@ audio {
   padding: 0.2rem 0.4rem;
   width: 8rem;
 }
+
+.fix-it {
+  border-top: 1px solid #bbb;
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+}
+
+.word.fixed-word {
+  cursor: default;
+}

@@ -16,6 +16,36 @@ type Step = "ready" | "recording" | "working" | "result";
 // 1 = Beginner (A1), 2 = Elementary (A2), 3 = Intermediate (B1).
 type LevelKey = 1 | 2 | 3;
 
+type FixHint = { word: string; hint: string };
+type FixLost = { word: string; level: number | null; levelName: string | null };
+type FixOption = {
+  suggestion: string;
+  hints: FixHint[];
+  lost: FixLost[];
+  unhintedLost: string[];
+};
+type FixResult = FixOption & {
+  alternatives?: FixOption[];
+  clear?: boolean;
+  fallback?: boolean;
+  message?: string | null;
+};
+
+const normFixWord = (s: string) => s.toLowerCase().replace(/[^a-z']/g, "");
+
+function compareText(before: number, now: number, showing: boolean) {
+  const b = `${before} ${before === 1 ? "word" : "words"} lost`;
+  if (now === 0) return `Before: ${b}. Now: 0. Clear!`;
+  const n = `${now} ${now === 1 ? "word" : "words"} lost`;
+  if (now < before) {
+    return `Before: ${b}. Now: ${n}${showing ? ", and you're showing it." : "."}`;
+  }
+  if (now === before) {
+    return `Before: ${b}. Now: ${n}. That's not simpler yet — try saying the simpler version again.`;
+  }
+  return `Before: ${b}. Now: ${n}. That one has more hard words, so it isn't simpler yet — try saying the simpler version again.`;
+}
+
 const LEVEL_BUTTONS: { key: LevelKey; label: string }[] = [
   { key: 1, label: "Beginner" },
   { key: 2, label: "Elementary" },
@@ -134,6 +164,18 @@ export default function Home() {
   const [playTime, setPlayTime] = useState(0);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
+  const [fixState, setFixState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [fixResult, setFixResult] = useState<FixResult | null>(null);
+  const [fixOptionIndex, setFixOptionIndex] = useState(0);
+  const [fixError, setFixError] = useState("");
+  const [fixedStep, setFixedStep] = useState<"idle" | "recording" | "working" | "result">("idle");
+  const [fixedElapsed, setFixedElapsed] = useState(0);
+  const [fixedWords, setFixedWords] = useState<Word[]>([]);
+  const [fixedLostIndices, setFixedLostIndices] = useState<number[]>([]);
+  const [fixedMuffledLabels, setFixedMuffledLabels] = useState<string[]>([]);
+  const [fixedError, setFixedError] = useState("");
+  const [fixedNote, setFixedNote] = useState("");
+  const [playingKind, setPlayingKind] = useState<"main" | "fixed" | null>(null);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -151,6 +193,20 @@ export default function Home() {
   const stoppedAtLimitRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const englishRef = useRef<Set<string> | null>(null);
+  const fixTokenRef = useRef(0);
+  const fixedTokenRef = useRef(0);
+  const fixedRecorderRef = useRef<MediaRecorder | null>(null);
+  const fixedMimeRef = useRef("");
+  const fixedStreamRef = useRef<MediaStream | null>(null);
+  const fixedChunksRef = useRef<Blob[]>([]);
+  const fixedLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fixedTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fixedStoppedAtLimitRef = useRef(false);
+  const fixedMonoRef = useRef<Float32Array | null>(null);
+  const fixedFilteredRef = useRef<Float32Array | null>(null);
+  const fixedOriginalRef = useRef<AudioBuffer | null>(null);
+  const fixedLevelBufferRef = useRef<AudioBuffer | null>(null);
+  const fixedSampleRateRef = useRef(0);
 
   const selected = TEST_SENTENCES.find((t) => t.id === testId) ?? TEST_SENTENCES[0];
 
@@ -158,6 +214,8 @@ export default function Home() {
     return () => {
       if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
       if (tickRef.current) clearInterval(tickRef.current);
+      if (fixedLimitTimerRef.current) clearTimeout(fixedLimitTimerRef.current);
+      if (fixedTickRef.current) clearInterval(fixedTickRef.current);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       playToken++;
       try {
@@ -166,6 +224,7 @@ export default function Home() {
         // playback already ended
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
@@ -192,10 +251,14 @@ export default function Home() {
     }
     sourceRef.current = null;
     setPlaying(false);
+    setPlayingKind(null);
     setPlayTime(0);
   }
 
-  async function playFromStart(buffer: AudioBuffer | null) {
+  async function playFromStart(
+    buffer: AudioBuffer | null,
+    kind: "main" | "fixed" = "main",
+  ) {
     if (!buffer) return;
     stopPlayback();
     const ctx = ensureCtx();
@@ -219,17 +282,20 @@ export default function Home() {
         rafRef.current = null;
       }
       setPlaying(false);
+      setPlayingKind(null);
       setPlayTime(0);
     };
     const startedAt = ctx.currentTime;
     src.start();
     setPlaying(true);
+    setPlayingKind(kind);
     setPlayTime(0);
     const tick = () => {
       if (playToken !== token) return;
       const t = ctx.currentTime - startedAt;
       if (t >= duration) {
         setPlaying(false);
+        setPlayingKind(null);
         return; // onended does the final cleanup
       }
       setPlayTime(t);
@@ -249,8 +315,65 @@ export default function Home() {
     }
   }
 
-  function resetResult() {
+  function stopFixedTimers() {
+    if (fixedLimitTimerRef.current) {
+      clearTimeout(fixedLimitTimerRef.current);
+      fixedLimitTimerRef.current = null;
+    }
+    if (fixedTickRef.current) {
+      clearInterval(fixedTickRef.current);
+      fixedTickRef.current = null;
+    }
+  }
+
+  // Clear the fixed-sentence recording and its audio (called when the
+  // suggestion is cleared or replaced).
+  function clearFixedRecording() {
+    fixedTokenRef.current++;
+    stopFixedTimers();
+    const rec = fixedRecorderRef.current;
+    if (rec) {
+      rec.onstop = null;
+      if (rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          // already stopped
+        }
+      }
+    }
+    fixedRecorderRef.current = null;
+    fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
+    fixedStreamRef.current = null;
+    fixedChunksRef.current = [];
+    fixedMonoRef.current = null;
+    fixedFilteredRef.current = null;
+    fixedOriginalRef.current = null;
+    fixedLevelBufferRef.current = null;
+    fixedSampleRateRef.current = 0;
+    setFixedStep("idle");
+    setFixedElapsed(0);
+    setFixedWords([]);
+    setFixedLostIndices([]);
+    setFixedMuffledLabels([]);
+    setFixedError("");
+    setFixedNote("");
+  }
+
+  // Changing level, fixing a word or recording again clears the old
+  // suggestion (and any recording of the new sentence).
+  function clearFix() {
+    fixTokenRef.current++;
     stopPlayback();
+    setFixState("idle");
+    setFixResult(null);
+    setFixOptionIndex(0);
+    setFixError("");
+    clearFixedRecording();
+  }
+
+  function resetResult() {
+    clearFix();
     setWords([]);
     setLevel(1);
     setLostIndices([]);
@@ -364,6 +487,7 @@ export default function Home() {
     if (step !== "result" || next === level || words.length === 0) return;
     const prevLost = lostIndices;
     const newLost = lostWordsAtLevel(words, next, englishRef.current).indices;
+    clearFix();
     setLevel(next);
     // Words lost at the previous level but not at this one came back.
     setReturnedIndices(prevLost.filter((i) => !newLost.includes(i)));
@@ -545,7 +669,7 @@ export default function Home() {
     const next = words.map((w, i) =>
       i === editing ? { ...w, name: w.name ? undefined : true } : w,
     );
-    stopPlayback();
+    clearFix();
     setWords(next);
     setReturnedIndices([]);
     setEditing(null);
@@ -574,7 +698,7 @@ export default function Home() {
     const next = [...words.slice(0, editing), ...replacements, ...words.slice(editing + 1)];
     // A correction during playback stops the old sound; the Play buttons
     // then play the corrected version, so stale audio never continues.
-    stopPlayback();
+    clearFix();
     setWords(next);
     setReturnedIndices([]);
     setEditing(null);
@@ -582,17 +706,347 @@ export default function Home() {
     renderLevel(next, level);
   }
 
+  async function runFixIt() {
+    if (step !== "result" || words.length === 0) return;
+    stopPlayback();
+    clearFixedRecording();
+    const token = ++fixTokenRef.current;
+    setFixState("loading");
+    setFixResult(null);
+    setFixOptionIndex(0);
+    setFixError("");
+    const sentence = words
+      .map((w) => w.word)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const names = words
+      .filter((w) => w.name)
+      .map((w) => w.word.replace(/[^A-Za-z']/g, ""));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch("/api/fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // 7 s: the server returns the best version so far instead of
+        // starting another round.
+        body: JSON.stringify({ sentence, level, names, deadlineMs: 7000 }),
+        signal: controller.signal,
+      });
+      let json: Partial<FixResult> & { error?: string } = {};
+      try {
+        json = await res.json();
+      } catch {
+        json = {};
+      }
+      if (token !== fixTokenRef.current) return;
+      if (!res.ok || typeof json.suggestion !== "string") {
+        setFixState("error");
+        setFixError(
+          typeof json.error === "string"
+            ? json.error
+            : "Fix it isn't working right now. Please try again in a moment.",
+        );
+        return;
+      }
+      setFixResult(json as FixResult);
+      setFixOptionIndex(0);
+      setFixState("done");
+    } catch {
+      if (token !== fixTokenRef.current) return;
+      setFixState("error");
+      setFixError(
+        typeof navigator !== "undefined" && navigator.onLine === false
+          ? NO_INTERNET
+          : "Fix it took too long or isn't responding. Please try again in a moment.",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function renderFixed(nextWords: Word[], lvl: LevelKey) {
+    const mono = fixedMonoRef.current;
+    const filtered = fixedFilteredRef.current;
+    const sampleRate = fixedSampleRateRef.current;
+    const ctx = ctxRef.current;
+    if (!mono || !filtered || !sampleRate || !ctx || !fixedOriginalRef.current) return;
+    const report = lostWordsAtLevel(nextWords, lvl, englishRef.current);
+    setFixedLostIndices(report.indices);
+    if (report.lost.length === 0) {
+      fixedLevelBufferRef.current = fixedOriginalRef.current;
+      setFixedMuffledLabels([]);
+      return;
+    }
+    const windows = muffleWindows(nextWords, report.indices, mono.length / sampleRate);
+    const out = applyMuffle(mono, filtered, windows, sampleRate);
+    const buffer = ctx.createBuffer(1, out.length, sampleRate);
+    buffer.copyToChannel(out, 0);
+    fixedLevelBufferRef.current = buffer;
+    setFixedMuffledLabels(
+      report.lost.map(
+        (l: { word: string; level: number | null }) =>
+          `${l.word.replace(/[^A-Za-z']/g, "")} (${l.level === null ? "not in list" : LEVEL_NAMES[l.level - 1]})`,
+      ),
+    );
+  }
+
+  async function startFixedRecording() {
+    if (fixState !== "done") return;
+    stopPlayback();
+    clearFixedRecording();
+    const token = fixedTokenRef.current;
+    setFixedError("");
+    setFixedNote("");
+    ensureCtx();
+    void loadEnglishWords().catch(() => {});
+    if (isLocal && fixture) {
+      setFixedStep("working");
+      try {
+        const ctx = ensureCtx();
+        const res = await fetch(FIXTURE_AUDIO_URL);
+        if (!res.ok) throw new Error("fixture audio unavailable");
+        const decoded = await decodeAudio(ctx, await res.arrayBuffer());
+        await processFixedDecoded(decoded, true, token);
+      } catch {
+        if (token !== fixedTokenRef.current) return;
+        setFixedError(UNREADABLE);
+        setFixedStep("idle");
+      }
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { autoGainControl: true, channelCount: 1 },
+      });
+      if (token !== fixedTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      fixedStreamRef.current = stream;
+      const mimeType = pickMimeType();
+      fixedMimeRef.current = mimeType;
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+      fixedRecorderRef.current = recorder;
+      fixedChunksRef.current = [];
+      fixedStoppedAtLimitRef.current = false;
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) fixedChunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => void finishFixedRecording(token);
+      recorder.start();
+      setFixedElapsed(0);
+      setFixedStep("recording");
+      fixedTickRef.current = setInterval(() => {
+        setFixedElapsed((e) => Math.min(MAX_SECONDS, Math.round((e + 0.1) * 10) / 10));
+      }, 100);
+      fixedLimitTimerRef.current = setTimeout(() => {
+        fixedStoppedAtLimitRef.current = true;
+        const rec = fixedRecorderRef.current;
+        if (rec && rec.state !== "inactive") rec.stop();
+      }, MAX_SECONDS * 1000);
+    } catch (err) {
+      if (token !== fixedTokenRef.current) return;
+      fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
+      fixedStreamRef.current = null;
+      setFixedStep("idle");
+      setFixedError(friendlyMicError(err));
+    }
+  }
+
+  function stopFixedRecording() {
+    stopFixedTimers();
+    const recorder = fixedRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+
+  async function finishFixedRecording(token: number) {
+    stopFixedTimers();
+    setFixedStep("working");
+    fixedStreamRef.current?.getTracks().forEach((t) => t.stop());
+    fixedStreamRef.current = null;
+    setFixedNote(
+      fixedStoppedAtLimitRef.current ? "Keep it to one instruction (15 seconds max)." : "",
+    );
+    try {
+      const ctx = ensureCtx();
+      const blob = new Blob(fixedChunksRef.current, {
+        type: fixedRecorderRef.current?.mimeType || fixedMimeRef.current || "audio/webm",
+      });
+      if (blob.size === 0) {
+        setFixedError(TOO_SHORT);
+        setFixedStep("idle");
+        return;
+      }
+      let decoded: AudioBuffer;
+      try {
+        decoded = await decodeAudio(ctx, await blob.arrayBuffer());
+      } catch {
+        setFixedError(UNREADABLE);
+        setFixedStep("idle");
+        return;
+      }
+      await processFixedDecoded(decoded, false, token);
+    } catch {
+      if (token !== fixedTokenRef.current) return;
+      setFixedError(UNREADABLE);
+      setFixedStep("idle");
+    }
+  }
+
+  // The teacher's own recording of the new sentence: transcribe it and
+  // muffle the words they actually said at the chosen level.
+  async function processFixedDecoded(
+    decoded: AudioBuffer,
+    isFixture: boolean,
+    token: number,
+  ) {
+    const ctx = ensureCtx();
+    const maxSamples = Math.floor(MAX_SECONDS * decoded.sampleRate);
+    const length = Math.min(decoded.length, maxSamples);
+    const mono = new Float32Array(length);
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      const data = decoded.getChannelData(c);
+      for (let i = 0; i < length; i++) mono[i] += data[i] / decoded.numberOfChannels;
+    }
+    const sampleRate = decoded.sampleRate;
+    if (mono.length / sampleRate < MIN_SECONDS) {
+      setFixedError(TOO_SHORT);
+      setFixedStep("idle");
+      return;
+    }
+    let nextWords: Word[];
+    if (isFixture) {
+      nextWords = FIXTURE_WORDS;
+    } else {
+      const upLen = Math.ceil((mono.length * 16000) / sampleRate);
+      const off = new OfflineAudioContext(1, upLen, 16000);
+      const upBuf = off.createBuffer(1, mono.length, sampleRate);
+      upBuf.copyToChannel(mono, 0);
+      const upSrc = off.createBufferSource();
+      upSrc.buffer = upBuf;
+      upSrc.connect(off.destination);
+      upSrc.start();
+      const upRendered = await off.startRendering();
+      const wav = encodeWav(upRendered.getChannelData(0), 16000);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setFixedError(NO_INTERNET);
+        setFixedStep("idle");
+        return;
+      }
+      let res: Response;
+      try {
+        res = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wav,
+        });
+      } catch {
+        if (token !== fixedTokenRef.current) return;
+        setFixedError(NO_INTERNET);
+        setFixedStep("idle");
+        return;
+      }
+      let json: { text?: string; words?: Word[]; error?: string } = {};
+      try {
+        json = await res.json();
+      } catch {
+        json = {};
+      }
+      if (token !== fixedTokenRef.current) return;
+      if (!res.ok) {
+        if (res.status === 413 || res.status === 400) {
+          setFixedError(String(json.error ?? "").includes("15") ? TOO_LONG : UNREADABLE);
+        } else {
+          setFixedError(SERVICE_FAILED);
+        }
+        setFixedStep("idle");
+        return;
+      }
+      nextWords = Array.isArray(json.words) ? json.words : [];
+      if (!String(json.text ?? "").trim() || nextWords.length === 0) {
+        setFixedError(NO_SPEECH);
+        setFixedStep("idle");
+        return;
+      }
+    }
+    if (token !== fixedTokenRef.current) return;
+    const original = ctx.createBuffer(1, mono.length, sampleRate);
+    original.copyToChannel(mono, 0);
+    fixedOriginalRef.current = original;
+    fixedMonoRef.current = mono;
+    fixedSampleRateRef.current = sampleRate;
+
+    const filterOff = new OfflineAudioContext(1, mono.length, sampleRate);
+    const fBuf = filterOff.createBuffer(1, mono.length, sampleRate);
+    fBuf.copyToChannel(mono, 0);
+    const fSrc = filterOff.createBufferSource();
+    fSrc.buffer = fBuf;
+    let node: AudioNode = fSrc;
+    for (const qDb of M350_Q_DB) {
+      const bq = filterOff.createBiquadFilter();
+      bq.type = "lowpass";
+      bq.frequency.value = M350_CUTOFF;
+      bq.Q.value = qDb;
+      node.connect(bq);
+      node = bq;
+    }
+    node.connect(filterOff.destination);
+    fSrc.start();
+    const filteredBuffer = await filterOff.startRendering();
+    fixedFilteredRef.current = filteredBuffer.getChannelData(0);
+    try {
+      englishRef.current = await loadEnglishWords();
+    } catch {
+      englishRef.current = null;
+    }
+    if (token !== fixedTokenRef.current) return;
+    setFixedWords(nextWords);
+    renderFixed(nextWords, level);
+    setFixedStep("result");
+    await playFromStart(fixedLevelBufferRef.current, "fixed");
+  }
+
   // Blur each lost word from the moment its sound is muffled (its Scribe
   // start minus the 30 ms pad, the same edge the audio uses).
+  const mainPlaying = playing && playingKind === "main";
+  const fixedPlaying = playing && playingKind === "fixed";
   const blurAt = (i: number) => Math.max(0, words[i].start - M350_PAD);
-  const blurredNow = playing
+  const blurredNow = mainPlaying
     ? lostIndices.filter((i) => blurAt(i) <= playTime)
     : [];
-  const speakingIndex = playing
+  const speakingIndex = mainPlaying
     ? words.findIndex(
         (w) => playTime >= w.start - M350_PAD && playTime < w.end + M350_PAD,
       )
     : -1;
+  const fixedBlurredNow = fixedPlaying
+    ? fixedLostIndices.filter(
+        (i) => Math.max(0, fixedWords[i].start - M350_PAD) <= playTime,
+      )
+    : [];
+  const currentOption: FixOption | null = fixResult
+    ? fixOptionIndex === 0
+      ? fixResult
+      : (fixResult.alternatives?.[fixOptionIndex - 1] ?? fixResult)
+    : null;
+  const onlyObjects =
+    currentOption !== null &&
+    currentOption.lost.length > 0 &&
+    currentOption.unhintedLost.length === 0 &&
+    currentOption.lost.length >= lostIndices.length;
+  const hintNorms = new Set((currentOption?.hints ?? []).map((h) => normFixWord(h.word)));
+  const allShown =
+    fixedLostIndices.length > 0 &&
+    fixedLostIndices.every((i) => hintNorms.has(normFixWord(fixedWords[i].word)));
 
   const stepText =
     step === "ready"
@@ -602,7 +1056,9 @@ export default function Home() {
         : step === "working"
           ? "Working… turning your recording into text."
           : playing
-            ? `Playing the ${levelLabel(level).toLowerCase()} version…`
+            ? playingKind === "fixed"
+              ? "Playing your new sentence…"
+              : `Playing the ${levelLabel(level).toLowerCase()} version…`
             : "Done. Tap a word to correct it, then play.";
 
   return (
@@ -804,6 +1260,177 @@ export default function Home() {
               Play {levelLabel(level).toLowerCase()} version
             </button>
           </p>
+
+          {lostIndices.length > 0 && (
+            <div className="fix-it">
+              <p>
+                <button
+                  type="button"
+                  onClick={() => void runFixIt()}
+                  disabled={fixState === "loading"}
+                >
+                  {fixState === "done" ? "Fix it again" : "Fix it"}
+                </button>
+              </p>
+              {fixState === "loading" && (
+                <p className="step" aria-live="polite">
+                  Finding simpler words… this can take a few seconds.
+                </p>
+              )}
+              {fixState === "error" && (
+                <div className="message" role="alert">
+                  <p>{fixError}</p>
+                  <p>
+                    <small>
+                      The rest of the page still works: you can still play your
+                      recording and change levels.
+                    </small>
+                  </p>
+                </div>
+              )}
+              {fixState === "done" && currentOption && (
+                <div>
+                  <p>
+                    <strong>Your sentence:</strong>{" "}
+                    {words.map((w) => w.word).join(" ")}
+                  </p>
+                  <p>
+                    <strong>Simpler version:</strong> {currentOption.suggestion}
+                  </p>
+                  <p>
+                    <small>
+                      {lostIndices.length} hard{" "}
+                      {lostIndices.length === 1 ? "word" : "words"} →{" "}
+                      {currentOption.lost.length}{" "}
+                      {currentOption.lost.length === 1 ? "word" : "words"} at{" "}
+                      {levelLabel(level)}
+                    </small>
+                  </p>
+                  {fixResult?.message && <p>{fixResult.message}</p>}
+                  {onlyObjects && (
+                    <p>Your sentence is already good. Just show these.</p>
+                  )}
+                  {currentOption.hints.length > 0 && (
+                    <>
+                      <p>Show or do:</p>
+                      <ul>
+                        {currentOption.hints.map((h, i) => (
+                          <li key={`${h.word}-${i}`}>
+                            <strong>{h.word}</strong>: {h.hint}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {currentOption.lost.length > 0 &&
+                    currentOption.hints.length === 0 && (
+                      <p>
+                        <small>
+                          Still hard at this level:{" "}
+                          {currentOption.lost.map((l) => l.word).join(", ")}.
+                        </small>
+                      </p>
+                    )}
+                  {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
+                    <p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopPlayback();
+                          clearFixedRecording();
+                          setFixOptionIndex((i) => i + 1);
+                        }}
+                      >
+                        Another version
+                      </button>
+                    </p>
+                  )}
+
+                  <p>
+                    <button
+                      type="button"
+                      onClick={
+                        fixedStep === "recording"
+                          ? stopFixedRecording
+                          : () => void startFixedRecording()
+                      }
+                      disabled={fixedStep === "working"}
+                    >
+                      {fixedStep === "recording"
+                        ? "Stop"
+                        : fixedStep === "result"
+                          ? "Record again"
+                          : "Now say it yourself"}
+                    </button>{" "}
+                    {fixedStep === "recording" && (
+                      <small>
+                        Recording… {fixedElapsed.toFixed(1)}s / {MAX_SECONDS}s
+                      </small>
+                    )}
+                  </p>
+                  {fixedStep === "working" && (
+                    <p className="step" aria-live="polite">
+                      Working… turning your new sentence into text.
+                    </p>
+                  )}
+                  {fixedNote && <p>{fixedNote}</p>}
+                  {fixedError && (
+                    <div className="message" role="alert">
+                      <p>{fixedError}</p>
+                    </div>
+                  )}
+                  {fixedStep === "result" && fixedWords.length > 0 && (
+                    <div>
+                      <p>What you said:</p>
+                      <div className="words">
+                        {fixedWords.map((w, i) => {
+                          const cls = ["word", "fixed-word"];
+                          if (fixedLostIndices.includes(i)) cls.push("lost");
+                          if (fixedBlurredNow.includes(i)) cls.push("blurred");
+                          return (
+                            <span key={`${w.word}-${i}`} className={cls.join(" ")}>
+                              {w.word}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {fixedMuffledLabels.length > 0 ? (
+                        <p>
+                          <small>
+                            Muffled at {levelLabel(level)}:{" "}
+                            {fixedMuffledLabels.join(", ")}
+                          </small>
+                        </p>
+                      ) : (
+                        <p>
+                          <small>Nothing is muffled at this level.</small>
+                        </p>
+                      )}
+                      <p>
+                        <small>
+                          {compareText(
+                            lostIndices.length,
+                            fixedLostIndices.length,
+                            allShown,
+                          )}
+                        </small>
+                      </p>
+                      <p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void playFromStart(fixedLevelBufferRef.current, "fixed")
+                          }
+                        >
+                          Play your new sentence
+                        </button>
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
