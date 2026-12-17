@@ -88,6 +88,8 @@ Checked results, to use as test cases (these sentences are code test cases, not 
 | Take the scissors. Cut on this line. | loses scissors | loses nothing | loses nothing |
 | Hand in your worksheet before the bell. | loses worksheet (not in the list) | same | same |
 
+**Strong demo candidate** (live test, 17 Dec 2026): "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." Lost words at Beginner: stomach (A2), ache (B1), clinic (B1), tablet (B1). Note: the lookup also marks the sentence-initial name "Srinivas" lost (a name at the start of a sentence with no comma after it — the documented gap in ticket 03), so on the page five words are muffled unless the name has a comma or the gap is closed.
+
 ### Voice: muffle the real recording (decided in ticket 00)
 
 - Keep the user's real recording. Muffle only the lost words, with the settings that passed the ticket 00 test (`m-350`): a steep low-pass filter, 8th-order Butterworth, 350 Hz cutoff.

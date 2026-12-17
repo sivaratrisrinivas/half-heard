@@ -1,6 +1,6 @@
 # 03 — Word levels
 
-Status: in progress (committed and pushed 16 Dec 2026; left for Srinivas: hear the live page, then mark done)
+Status: done (live tests passed 17 Dec 2026)
 Time limit: 2 hours
 Depends on: nothing (pure code, no services)
 
@@ -46,10 +46,16 @@ Note: the ticket 02 handwritten list marked "neighbour" and "underline" as lost;
 - Multiword expressions are out of scope per BRIEF ("hand in"): the components are looked up separately.
 - A name in the possessive at the start of a sentence ("Maria's book...") behaves the same way.
 
-## Left for Srinivas
+## Live tests (17 Dec 2026)
 
-- Record a sentence on the live page and check the muffled words are the CEFR-J ones (Beginner), not the old handwritten list.
-- Commit.
+Srinivas tested the deployed page: all three live tests passed. Ticket 03 marked done.
+
+## Handoff (17 Dec 2026)
+
+- **Done:** CEFR-J 1.5 lookup in `lib/word-levels.mjs` (allow-list: laptop, app, website, online, wifi; vocative name rule; names and numbers never lost; missing = lost); wired into `app/page.tsx` at Beginner, with the nothing-lost message and the three saved-example suggestions; handwritten lists removed from `lib/test-sentences.ts`; credit in file, page footer and README; `scripts/test-word-levels.mjs` passes (BRIEF cases, probes, saved examples, 30 classroom sentences); build passes; committed and pushed as "Look up word levels" (df84295); live at https://half-heard.vercel.app.
+- **Decisions made:** allow-list only for modern words the list gets wrong (BRIEF.md updated); a missing sentence-start word followed by a comma is a vocative name; nothing-lost plays no muffled version and suggests the three saved examples; Beginner share on the 30-sentence run is 13/206 = 6.3%.
+- **Left (not in this ticket):** level buttons for Elementary/Intermediate come in ticket 05; Fix it in ticket 06; a name at sentence start with no comma after it still counts as lost (documented gap; affects the "Srinivas is late..." demo candidate — see BRIEF.md).
+- **Exact next step:** start ticket 04 (Hear it) in a fresh session. Note its checklist text predates the ticket 02 decisions: speech-to-text is ElevenLabs Scribe `scribe_v3` (not Groq), and the edge rule is Scribe's own start/end ±30 ms clamped to neighbours (not snapped) — the real word levels from this ticket are already wired in.
 
 ## Out of scope
 
