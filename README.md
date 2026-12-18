@@ -1,6 +1,10 @@
 # Half Heard
 
-Hear your own classroom instruction the way a beginner may hear it: the words a learner would not know are muffled in your own recording. A simulation — real learners differ.
+New English teachers can't hear which of their own words a beginner will miss. A teacher thinks they are being clear, and students are lost. Half Heard plays back a teacher's own instruction with the harder words muffled, so they can hear the problem and fix it.
+
+Half Heard is a web page. A new English teacher rehearsing before class (not during class) records one instruction in their own voice. The page plays it back with the words a learner would not know muffled — their real recording, not a synthetic voice, and no voice cloning — then suggests a simpler version to record and compare. It is a simulation: real learners differ, and the page says "may hear", never "exactly what they hear".
+
+I couldn't find a tool that does this for what you say out loud.
 
 **Live:** https://half-heard.vercel.app
 
@@ -8,9 +12,7 @@ Hear your own classroom instruction the way a beginner may hear it: the words a 
   <img width="700" alt="Half Heard compare screen with lost words blurred" src="docs/screenshots/laptop-04-example-compare.png">
 </p>
 
-## What it does and who it's for
-
-For a new English teacher rehearsing before class (not during class). You record one instruction in your own voice, and Half Heard plays it back with the harder words muffled — your real recording, not a synthetic voice, and no voice cloning. It then suggests a simpler version, which you can record and compare.
+## What it does
 
 1. Press **Record** and say one instruction, up to 15 seconds.
 2. The sentence appears as text. Press **Beginner** (or Elementary, Intermediate) to hear your own recording with the words above that level muffled and blurred on screen in time with the audio. Switching level is instant and makes no API call.
@@ -18,7 +20,17 @@ For a new English teacher rehearsing before class (not during class). You record
 4. Record the simpler sentence in your own voice and compare before and after. The words muffled are the ones you actually said.
 5. **Share clip** exports a ~20-second before-and-after MP4 (1080x1920) in the browser.
 
-Two saved examples ("Hear an example": stomach ache, scissors) are pre-recorded and pre-muffled. They need no microphone and no API calls, and they are the backup when a live service is resting.
+Two saved examples ("Hear an example": stomach ache, scissors) are pre-recorded and pre-muffled at Beginner. They need no microphone and no API calls, and they are the backup when a live service is resting.
+
+## How Nexus was used
+
+Built with Claude Code through Fireworks Nexus, one ticket at a time, with open models; closed models were about 0.16% of usage as of 18 Dec. The full session log is [`docs/nexus-log.md`](docs/nexus-log.md).
+
+**The voice clone that didn't sound like me.** We first tried cloning the teacher's voice and having it say the sentence with hard words replaced. People listened and scored the clips, and the clones didn't sound enough like the speaker (7/10 at best, and louder recordings made it worse). Claude Code through Nexus built the test tools, generated and shuffled the clips, and measured them. What worked: keep the real recording and muffle only the lost words with a 350 Hz low-pass filter. People listened to that version and missed "scissors", "drawer" and "dotted" while still hearing it as the speaker's own voice.
+
+**Cutting the muffling at the right moments.** The first muffle edges snapped to quiet points in the audio, and people listening flagged three clips as wrong: one muffle ran into the next word, another stopped short and left the end of a word clear. Claude Code through Nexus analysed the timings against the recordings, rendered new clips, and measured that each lost word dropped 27–58 dB in high frequencies. What worked: trust the speech-to-text word edges with 30 ms added on each side, never crossing into the next word. People listened again and all three clips passed.
+
+**The visitor limit that held when 20 requests arrived at once.** Checking a counter and then increasing it can let two requests slip through together. Claude Code through Nexus wrote the check-and-increase as one atomic Redis script and a test that fired 20 requests at once against a limit of 12. What worked: exactly 12 were allowed and 8 refused, and the same held against real Redis.
 
 ## How it works
 
@@ -38,7 +50,6 @@ flowchart LR
 - **Word levels:** each word is checked against the bundled CEFR-J Vocabulary Profile 1.5 (written form, base forms, lowest level wins; missing = lost). Names and numbers are never lost; a short allow-list covers five modern words (laptop, app, website, online, wifi). The teacher can tap a word to mark "This is a name" or "My class knows this".
 - **Muffle and blur:** in the browser with Web Audio — 8th-order Butterworth low-pass at 350 Hz, 40 ms fades, loudness matched. Lost words blur on screen in time with the audio.
 - **Fix it:** Fireworks writes simpler versions, code checks every word against the chosen level, retries up to 2 rounds, and adds a hint when a hard word must stay. It never shows a fix as clear if the code check failed.
-- **Stack:** Next.js 16, React 19, TypeScript, Vercel. Shared limits use Upstash Redis via the Vercel Marketplace.
 
 ### What runs on Fireworks and what runs on ElevenLabs
 
@@ -48,21 +59,9 @@ flowchart LR
 | **ElevenLabs Scribe** (`scribe_v3`) | Speech to text and word timings, plus the low-credit check | The only speech-to-text call, kept in one file `app/api/transcribe/route.ts` so it is easy to swap. Costs 330 credits per minute |
 | **Your browser** | Recording, muffle, blur, level switching, share clip export | No voice cloning, no server audio storage |
 
-### How Nexus was used
-
-One person built this with Claude Code through Fireworks Nexus, one ticket at a time. The full session log is [`docs/nexus-log.md`](docs/nexus-log.md). The Nexus model option requested is **open only** (under review; closed models were about 0.16% of Nexus usage and must stay under 10%). The log records which model answered when shown.
-
-Real examples from the log:
-
-- Nexus ran the ticket 00 listening test and found that muffling the real recording at 350 Hz kept the voice while hiding the words — the simplest approach won.
-- It measured a four-biquad Butterworth against the approved filter (within 0.02 dB at 500 Hz) and caught two of its own FFT bugs by matching a naive DFT.
-- It showed why quiet-point snapping was the bug: trusting Scribe's own word edges with a 30 ms pad fixed all three failed ear-test clips.
-- It found that Fireworks `auto` spent all 900 tokens thinking and returned `content: null` on about half the calls; raising `max_tokens` to 4096 fixed it.
-- It proved the atomic Redis limit with 20 concurrent requests landing exactly on 12, and found that ffmpeg input seeking on MediaRecorder's fragmented MP4 decodes audio ~0.3 s off.
-
 ## Known limits
 
-- **This is a simulation.** Real learners differ, and their first language matters. The page says "simulates" or "may hear", never "exactly what they hear".
+- **This is a simulation.** Real learners differ, and their first language matters. A word list cannot tell you exactly what someone understands.
 - **Single words only.** Half Heard can miss phrases like "go ahead" or "hand in", where each word is easy on its own. Phrases are not being added.
 - **iPhone Safari is untested on a real device.** Android Chrome passed by hand; clear iPhone audio bugs were fixed in code, but no real iPhone test has been done.
 - **Not built:** dog mode, phrases, accounts, history, other languages, voice cloning.
@@ -73,12 +72,14 @@ Real examples from the log:
 ### Privacy
 
 - Your recording goes to our server and to ElevenLabs (Scribe) to be turned into text. Audio lives in server memory for one request only, is never written to disk by us, and is never logged. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026).
-- Fix it sends only the text of your sentence to Fireworks.
+- Fix it sends your sentence to Fireworks, along with the chosen level, any words you marked as names, and your "My class knows this" words.
 - To limit use, we keep a scrambled visitor code made from your IP address for at most 1 hour; it doesn't show your IP address and is deleted automatically. Recordings and sentences are never stored in Redis.
-- Words you mark "My class knows this" stay in this browser only (localStorage) and are sent with a Fix it request so suggestions skip them.
+- Words you mark "My class knows this" stay in this browser only (localStorage).
 - The share clip is made in the browser; nothing is uploaded or stored.
 
-## How to run it
+## Technical details and how to run it
+
+**Stack:** Next.js 16, React 19, TypeScript, Vercel. Shared limits use Upstash Redis via the Vercel Marketplace.
 
 Requires Node.js 20+ and npm.
 
@@ -100,7 +101,7 @@ Environment variables (never commit keys; on Vercel they live in project environ
 | `VISITOR_HASH_SECRET` | HMAC for the scrambled visitor code (no built-in default) |
 | `TRANSCRIBE_HOURLY`, `FIX_HOURLY`, `TRANSCRIBE_DAILY`, `FIX_DAILY`, `CREDIT_FLOOR` | Optional overrides; defaults 12, 16, 60, 60, 500 |
 
-If the visitor secret or KV settings are missing, or Redis is unreachable, the site still works with per-server-copy memory limits. To test the own-sentence path locally with Fix it switched off: `FIX_DAILY=0 npm run dev`.
+If the visitor secret or KV settings are missing, or Redis is unreachable, the site still works using per-server-copy memory limits. To test the own-sentence path locally with Fix it switched off: `FIX_DAILY=0 npm run dev`.
 
 Checks:
 
