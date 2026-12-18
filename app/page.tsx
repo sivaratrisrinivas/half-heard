@@ -28,6 +28,7 @@ import {
   readLiveSessions,
   resetLiveSessions,
 } from "../lib/sessions.mjs";
+import ShareClip from "./share-clip";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
@@ -2325,6 +2326,17 @@ export default function Home() {
                   ? "Playing new sentence…"
                   : "Hear both"}
             </button>
+            <ShareClip
+              beforeBufferRef={levelBufferRef}
+              beforeWords={words}
+              beforeLost={lostIndices}
+              afterBufferRef={fixedLevelBufferRef}
+              afterWords={fixedWords}
+              afterLost={fixedLostIndices}
+              suggestion={currentOption?.suggestion ?? ""}
+              levelName={levelLabel(level)}
+              ensureCtx={ensureCtx}
+            />
             {savedId ? (
               <>
                 <button
