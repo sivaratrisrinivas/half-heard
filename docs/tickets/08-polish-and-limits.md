@@ -1,6 +1,6 @@
 # 08 — Polish and limits
 
-Status: in progress (17 Dec 2026: credit protection, known words, loading/error states, pitch; iPhone Safari device check and 10 full runs still pending)
+Status: done 18 Dec 2026 (10 full live runs passed; iPhone Safari still untested; only bug fixes from now on)
 Time limit: 4 hours
 Depends on: all previous tickets
 
@@ -13,16 +13,16 @@ The whole demo path runs 10 times in a row, with every failure written down.
 ## Checklist (test by hand)
 
 - [x] Loading states and error messages on every waiting step (17 Dec 2026; see notes)
-- [ ] iPhone Safari tested on the live page: record, hear the beginner version, correct a word, and play the saved example after a tap (Android Chrome passed 17 Dec 2026)
-- [ ] Simple per-visitor limits on ElevenLabs and Fireworks calls are enforced, with a polite message when hit
-- [ ] Two live sessions per browser (count in localStorage), then a polite message
+- [ ] iPhone Safari tested on the live page: record, hear the beginner version, correct a word, and play the saved example after a tap (Android Chrome passed 17 Dec 2026; iPhone Safari is still untested as of 18 Dec 2026 — clear code bugs fixed, no real iPhone test)
+- [x] Simple per-visitor limits on ElevenLabs and Fireworks calls are enforced, with a polite message when hit (17 Dec 2026, mocked and real-Redis tests; see Credit protection)
+- [x] Two live sessions per browser (count in localStorage), then a polite message (hand test passed 17 Dec 2026)
 - [x] The privacy note states exactly what happens to the recording: it goes to our server and to ElevenLabs to be turned into text, is held in memory for one request only, and is never stored by us — never promise more than the code does. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026), so the note must not promise deletion times or "never stored" on their side
-- [ ] Saved examples: the three sentences in BRIEF.md, pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples
-- [ ] Saved examples are the backup if live calls fail during judging
-- [ ] Every saved-example fixed version passes the word-level check or shows a hint
-- [ ] The CEFR-J credit is shown on the page
-- [ ] The whole demo path runs 10 times; every failure is written down
-- [ ] Fireworks still works after the Nexus pass ends: the pass lasts 7 days from 16 Dec 2026 (ends 23 Dec 2026), and judges may test the app later. Check `/api/health` and a Fix it call after it ends; if Fireworks stops working, switch to a working key or model, or make sure the saved examples cover it
+- [x] Saved examples: the two journeys in BRIEF.md (stomach ache, scissors), pre-recorded and pre-muffled ahead of time, no API calls, labeled as saved examples (tested by the share-clip browser test, 0 `/api/` calls)
+- [x] Saved examples are the backup if live calls fail during judging (shown when credits are low or a live call fails)
+- [x] Every saved-example fixed version passes the word-level check or shows a hint (tested in `scripts/test-word-levels.mjs` and the browser tests)
+- [x] The CEFR-J credit is shown on the page (`/about`)
+- [x] The whole demo path runs 10 times; every failure is written down (10 full live runs passed, 18 Dec 2026, no failures reported)
+- [ ] Fireworks still works after the Nexus pass ends: the pass lasts 7 days from 16 Dec 2026 (ends 23 Dec 2026), and judges may test the app later. Check `/api/health` and a Fix it call after it ends; if Fireworks stops working, switch to a working key or model, or make sure the saved examples cover it (not yet due; saved examples cover it if it stops)
 
 ## Notes
 
@@ -53,6 +53,15 @@ The whole demo path runs 10 times in a row, with every failure written down.
   - Confirm live `/api/health` shows `limits: true` after deploy.
 - **Exact next step:** deploy and test on a real iPhone Safari (live URL), then do the 10 demo runs and write down every failure.
 
+## Close-out (18 Dec 2026)
+
+- 10 full demo runs on the live site passed with no failures (Srinivas, 18 Dec 2026). The share clip was approved the same day.
+- Live `/api/health` after the share-clip merge: `{"elevenlabs":true,"fireworks":true,"limits":true}`.
+- iPhone Safari is still untested on a real device. Do not claim it works.
+- Only bug fixes from now on (feature freeze).
+
 ## Out of scope
 
-Dog mode (only if every ticket is done before the freeze), new features.
+- **Dog mode:** not doing.
+- **Phrases:** not doing. Half Heard checks single words and can miss phrases like "go ahead"; this is stated in Limits.
+- New features.

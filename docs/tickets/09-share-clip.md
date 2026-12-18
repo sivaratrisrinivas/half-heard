@@ -1,6 +1,6 @@
 # 09 — Share clip
 
-Status: done on branch `share-clip` (18 Dec 2026, not merged to main; X upload and a real phone still to check by hand)
+Status: done 18 Dec 2026 (merged to main in 07c5b3f, deployed, approved by Srinivas; iPhone Safari still untested)
 Time limit: 3 hours, hard stop. If MP4 export is not working by then, stop; Srinivas screen-records clips for X.
 Depends on: 05 (levels and blur), 06 (the fixed version), 07 (final look)
 
@@ -15,7 +15,7 @@ The clip plays on X and on a phone.
 - [x] Three beats: the before (muffled audio, words blur in time), the simpler sentence, the after — plus an end card ("Half Heard" logo, "Half" sharp and "Heard" blurred, and half-heard.vercel.app). Stomach clip 26.0 s, scissors clip 18.3 s, both under the 30 s cap
 - [x] The sentence is shown on screen, with the blur in time with the audio (checked by the automated test: video beat switches match measured audio beat positions within 0.2 s; frames change across the blur moments)
 - [x] The file is an MP4 video (headless Chromium records `video/mp4` avc1 + AAC; WebM is the labelled fallback where MP4 is unsupported; button hidden if neither works)
-- [ ] The clip plays on X and on a phone — needs a hand check with a real phone and an X upload
+- [x] The clip plays on X and on a phone — X accepted the MP4 (18 Dec 2026); Srinivas watched both sample clips and approved the share clip. iPhone Safari playback/export is still untested
 - [x] If export is not working within 3 hours: stop, and fall back to screen-recording (not needed: MP4 export works)
 
 ## Notes (18 Dec 2026, branch `share-clip`)
@@ -29,6 +29,14 @@ The clip plays on X and on a phone.
 - **Not checked:** X upload and playback on a real phone; Safari/iOS export (MediaRecorder MP4 on Safari is expected to work but untested); live-session export was exercised only through the same code path as saved examples (the ShareClip reads whatever buffers the app holds).
 - **Dependency added:** `playwright` (devDependency) for the browser test.
 
+## Merge and approval (18 Dec 2026)
+
+- Merged `share-clip` into `main` (merge commit 07c5b3f) and pushed; Vercel deployed it.
+- Before push: `npm run lint` (0 errors), `npm run build` passed, `test-word-levels`, `test-known-words`, `test-no-storage` passed, `test-limits` 74 passed, `test-redis` 9 passed, `test-share-clip` 60 passed, 0 failed. No keys or `.voice-test` files are tracked.
+- After deploy: live page returned 200 with the new share-clip bundle; `/api/health` returned `{"elevenlabs":true,"fireworks":true,"limits":true}`.
+- Approved: X accepted the MP4, both sample clips were watched, and all 10 full live runs passed.
+- Still untested: real iPhone Safari (recording, export, playback).
+
 ## Out of scope
 
-Dog mode, editing tools, other aspect ratios.
+Dog mode (not doing), phrases (not doing), editing tools, other aspect ratios.
