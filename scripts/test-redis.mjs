@@ -47,6 +47,8 @@ const visitor = "test-visitor";
 const now = Date.now();
 const day = new Date(now).toISOString().slice(0, 10);
 const rlKey = `${prefix}:rl:transcribe:${visitor}`;
+const concurrentVisitor = "test-visitor-concurrent";
+const concurrentKey = `${prefix}:rl:transcribe:${concurrentVisitor}`;
 const dailyKey = `${prefix}:daily:transcribe:${day}`;
 let passed = 0;
 let failed = 0;
@@ -75,6 +77,29 @@ try {
   const rlTtl = await redis("PTTL", rlKey);
   check("real Redis: visitor key expires", typeof rlTtl === "number" && rlTtl > 0 && rlTtl <= 3600000, `pttl=${rlTtl}`);
 
+  // 20 requests at once against a limit of 12, on a separate visitor key.
+  const concurrent = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      checkVisitorLimit({ route: "transcribe", visitor: concurrentVisitor, now, prefix }),
+    ),
+  );
+  const concAllowed = concurrent.filter((r) => r.allowed).length;
+  const concDenied = concurrent.length - concAllowed;
+  const concAllRedis = concurrent.every((r) => r.source === "redis");
+  check(
+    "real Redis: 20 at once allowed exactly 12",
+    concAllowed === 12,
+    `allowed=${concAllowed}`,
+  );
+  check(
+    "real Redis: 20 at once denied exactly 8",
+    concDenied === 8,
+    `denied=${concDenied}`,
+  );
+  check("real Redis: 20 at once all used Redis", concAllRedis);
+  const concUsed = await redis("ZCARD", concurrentKey);
+  check("real Redis: 20 at once stored exactly 12", Number(concUsed) === 12, `zcard=${concUsed}`);
+
   process.env.TRANSCRIBE_DAILY = "2";
   const d1 = await checkDailyCap({ route: "transcribe", now, prefix });
   const d2 = await checkDailyCap({ route: "transcribe", now, prefix });
@@ -90,8 +115,8 @@ try {
   check("real Redis: health limits check is true", ready === true);
 } finally {
   try {
-    await redis("DEL", rlKey, dailyKey);
-    const left = await redis("EXISTS", rlKey, dailyKey);
+    await redis("DEL", rlKey, concurrentKey, dailyKey);
+    const left = await redis("EXISTS", rlKey, concurrentKey, dailyKey);
     console.log(`cleanup: test keys deleted (exists=${left})`);
   } catch {
     console.log("cleanup failed: could not delete test keys");
