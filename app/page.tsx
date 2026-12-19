@@ -93,15 +93,20 @@ function compareLine(
 
 const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
-function missingLine(level: LevelKey, lost: number, total: number) {
+function missingLine(level: LevelKey, lost: number) {
   const who =
     level === 1
       ? "A beginner"
       : level === 2
         ? "An elementary learner"
         : "An intermediate learner";
-  return `${who} may miss ${lost} of these ${total} words.`;
+  return `${who} may miss ${lost} ${lost === 1 ? "word" : "words"}.`;
 }
+
+// The home screen's sample: the checked demo sentence, with the four words
+// the word list marks lost at Beginner (BRIEF.md test cases).
+const SAMPLE_WORDS = "Could you grab the scissors from the drawer and cut along the dotted line?".split(" ");
+const SAMPLE_LOST = new Set([2, 4, 7, 12]);
 
 const LEVEL_BUTTONS: { key: LevelKey; label: string }[] = [
   { key: 1, label: "Beginner" },
@@ -293,6 +298,9 @@ export default function Home() {
   const [fixMessage, setFixMessage] = useState("");
   const [fixedCanRetry, setFixedCanRetry] = useState(false);
   const [fixedSlow, setFixedSlow] = useState(false);
+  // The browser blocked autoplay: show one Play button instead.
+  const [needsTap, setNeedsTap] = useState(false);
+  const [levelsOpen, setLevelsOpen] = useState(false);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -413,7 +421,11 @@ export default function Home() {
     }
     // A newer play or stop may have happened while the context resumed.
     if (playToken !== token) return;
-    if (ctx.state !== "running") return;
+    if (ctx.state !== "running") {
+      setNeedsTap(true);
+      return;
+    }
+    setNeedsTap(false);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
@@ -692,6 +704,32 @@ export default function Home() {
     setFixedSlow(false);
     setFixSlow(false);
     setFixMessage("");
+  }
+
+  // Back to the first screen (the header's Start again link).
+  function goHome() {
+    stopPlayback();
+    stopMeter();
+    clearTimers();
+    const rec = recorderRef.current;
+    if (rec) {
+      rec.onstop = null;
+      if (rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          // already stopped
+        }
+      }
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    resetResult();
+    setError("");
+    setNote("");
+    setNeedsTap(false);
+    setLevelsOpen(false);
+    setStep("ready");
   }
 
   async function startRecording() {
@@ -1605,6 +1643,59 @@ export default function Home() {
     fixedWords.length > 0 &&
     fixedLostIndices.length === 0;
 
+  // Browser Back: on any screen after the first, Back returns to the first
+  // screen. If a live recording would be lost, ask first. Reloading or
+  // closing the tab with a live recording also asks.
+  const backRef = useRef({ active: false, live: false, goHome: () => {} });
+  const pushedRef = useRef(false);
+  useEffect(() => {
+    backRef.current = {
+      active: step !== "ready",
+      live: step !== "ready" && !savedId,
+      goHome,
+    };
+  });
+  useEffect(() => {
+    if (step !== "ready" && !pushedRef.current) {
+      window.history.pushState({ hh: "screen" }, "");
+      pushedRef.current = true;
+    }
+  }, [step]);
+  useEffect(() => {
+    const onPop = () => {
+      const g = backRef.current;
+      if (!g.active) {
+        pushedRef.current = false;
+        return;
+      }
+      if (
+        g.live &&
+        !window.confirm("Leave this recording? It will be lost.")
+      ) {
+        window.history.pushState({ hh: "screen" }, "");
+        return;
+      }
+      pushedRef.current = false;
+      g.goHome();
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!backRef.current.live) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, []);
+
+  function confirmGoHome() {
+    if (!savedId && !window.confirm("Leave this recording? It will be lost.")) return;
+    goHome();
+  }
+
   const header = (
     <header className="top">
       <span className={`logo${lessonClear ? " logo-clear" : ""}`} aria-label="Half Heard">
@@ -1612,9 +1703,9 @@ export default function Home() {
         <span className="logo-heard" aria-hidden="true">Heard</span>
       </span>
       {step !== "ready" && (
-        <Link className="about-link" href="/about">
-          About
-        </Link>
+        <button type="button" className="top-link" onClick={confirmGoHome}>
+          Start again
+        </button>
       )}
     </header>
   );
@@ -1623,7 +1714,7 @@ export default function Home() {
     <footer className="foot">
       <p>A simulation. Real learners differ.</p>
       <p>
-        <Link href="/about">About, privacy and credits</Link>
+        <Link href="/about">About</Link>
       </p>
       {isLocal && (
         <details className="local">
@@ -1737,77 +1828,94 @@ export default function Home() {
       </p>
 
       {step === "ready" && (
-        <section className="screen start">
-          <h1 className="tagline">Hear your lesson the way a beginner does.</h1>
-          <div className="actions-row">
+        <section className="screen home">
+          <div className="home-head">
+            <h1 className="headline">Hear which words your students may miss.</h1>
+            <p className="lead">
+              Say one instruction. We&rsquo;ll muffle the words a beginner may not know.
+            </p>
+          </div>
+          <div
+            className="board sample"
+            role="img"
+            aria-label="Example: Could you grab the scissors from the drawer and cut along the dotted line? The words grab, scissors, drawer and dotted blur, because a beginner may not know them."
+          >
+            <p className="board-label" aria-hidden="true">A beginner may hear</p>
+            <p className="words" aria-hidden="true">
+              {SAMPLE_WORDS.map((w, i) => (
+                <span key={i} className={`word${SAMPLE_LOST.has(i) ? " lost" : ""}`}>
+                  {w}
+                </span>
+              ))}
+            </p>
+          </div>
+          <div className="act">
             <button type="button" className="primary" onClick={() => void startRecording()}>
               Record
             </button>
             <button
               type="button"
-              className="ghost"
+              className="link-btn"
               onClick={() => void openSavedExample("stomach")}
             >
               Hear an example
             </button>
-          </div>
-          {sessionBlocked && (
-            <div className="message" role="alert">
-              <p>
-                You&rsquo;ve tried the two live sessions in this browser. You
-                can still hear the saved examples.
-              </p>
-              <p>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => void openSavedExample("stomach")}
-                >
-                  Try the stomach ache example
-                </button>{" "}
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => void openSavedExample("scissors")}
-                >
-                  Try the scissors example
-                </button>
-              </p>
-            </div>
-          )}
-          {error && (
-            <div className="message" role="alert">
-              <p>{error}</p>
-              <p>
-                {canRetryBefore && (
-                  <>
+            {sessionBlocked && (
+              <div className="message" role="alert">
+                <p>
+                  You&rsquo;ve tried the two live sessions in this browser. You
+                  can still hear the saved examples.
+                </p>
+                <p className="links">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void openSavedExample("stomach")}
+                  >
+                    Try the stomach ache example
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void openSavedExample("scissors")}
+                  >
+                    Try the scissors example
+                  </button>
+                </p>
+              </div>
+            )}
+            {error && (
+              <div className="message" role="alert">
+                <p>{error}</p>
+                <p className="links">
+                  {canRetryBefore && (
                     <button
                       type="button"
                       className="link-btn"
                       onClick={retryBefore}
                     >
                       Try again with this recording
-                    </button>{" "}
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => void openSavedExample("stomach")}
-                >
-                  Try the stomach ache example
-                </button>{" "}
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => void openSavedExample("scissors")}
-                >
-                  Try the scissors example
-                </button>
-              </p>
-            </div>
-          )}
-          {note && <p className="small">{note}</p>}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void openSavedExample("stomach")}
+                  >
+                    Try the stomach ache example
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void openSavedExample("scissors")}
+                  >
+                    Try the scissors example
+                  </button>
+                </p>
+              </div>
+            )}
+            {note && <p className="small">{note}</p>}
+          </div>
         </section>
       )}
 
@@ -1851,117 +1959,143 @@ export default function Home() {
       )}
 
       {showHear && (
-        <section className="screen hear">
-          <p className="eyebrow">
-            {savedId
-              ? `Saved example · ${levelLabel(level)}`
-              : `Hear it · ${levelLabel(level)}`}
-          </p>
-          <div className="words">
-            {words.map((w, i) => {
-              const cls = ["word"];
-              if (lostIndices.includes(i)) cls.push("lost");
-              if (blurredNow.includes(i)) cls.push("blurred");
-              if (speakingIndex === i) cls.push("speaking");
-              if (returnedIndices.includes(i)) cls.push("returned");
-              if (w.name) cls.push("name");
-              if (savedId) {
+        <section className="screen result">
+          {savedId && <p className="eyebrow">Saved example</p>}
+          <div className="board">
+            <div className="words">
+              {words.map((w, i) => {
+                const cls = ["word"];
+                if (lostIndices.includes(i)) cls.push("lost");
+                if (blurredNow.includes(i)) cls.push("blurred");
+                if (speakingIndex === i) cls.push("speaking");
+                if (returnedIndices.includes(i)) cls.push("returned");
+                if (w.name) cls.push("name");
+                if (editing === i) cls.push("editing");
+                if (savedId) {
+                  return (
+                    <span key={`${w.word}-${i}`} className={cls.join(" ")}>
+                      {w.word}
+                    </span>
+                  );
+                }
                 return (
-                  <span key={`${w.word}-${i}`} className={cls.join(" ")}>
-                    {w.word}
-                  </span>
-                );
-              }
-              return editing === i ? (
-                <form
-                  key={`edit-${i}`}
-                  className="word-edit"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    saveEdit();
-                  }}
-                >
-                  <div className="word-edit-row">
-                    <input
-                      aria-label={`Correct word ${i + 1}`}
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          setEditing(null);
-                          setEditText("");
-                        }
-                      }}
-                      autoFocus
-                    />
-                    <button type="submit">Save</button>
-                    <button type="button" onClick={markAsName}>
-                      {w.name ? "Not a name" : "This is a name"}
-                    </button>
-                    {(lostIndices.includes(i) ||
-                      isKnownWord(w.word, activeKnownForms)) && (
-                      <button
-                        type="button"
-                        onClick={
-                          isKnownWord(w.word, activeKnownForms)
-                            ? unmarkKnown
-                            : markKnown
-                        }
-                      >
-                        {isKnownWord(w.word, activeKnownForms)
-                          ? "My class doesn't know this"
-                          : "My class knows this"}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditing(null);
-                        setEditText("");
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <p className="word-edit-hint">
-                    Did we mishear you? Fix the text here. Your recording stays the same.
-                  </p>
                   <button
+                    key={`${w.word}-${i}`}
                     type="button"
-                    className="small-button"
-                    onClick={() => {
-                      setEditing(null);
-                      setEditText("");
-                      void startRecording();
-                    }}
+                    className={cls.join(" ")}
+                    aria-expanded={editing === i}
+                    title={
+                      w.name
+                        ? "Name — never muffled"
+                        : isKnownWord(w.word, activeKnownForms)
+                          ? "Your class knows this"
+                          : undefined
+                    }
+                    onClick={() =>
+                      editing === i
+                        ? (setEditing(null), setEditText(""))
+                        : startEdit(i)
+                    }
                   >
-                    Said it differently? Record again
+                    {w.word}
                   </button>
-                </form>
-              ) : (
-                <button
-                  key={`${w.word}-${i}`}
-                  type="button"
-                  className={cls.join(" ")}
-                  title={
-                    w.name
-                      ? "Name — never muffled"
-                      : isKnownWord(w.word, activeKnownForms)
-                        ? "Your class knows this"
-                        : undefined
-                  }
-                  onClick={() => startEdit(i)}
-                >
-                  {w.word}
-                </button>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
-          {lostIndices.length > 0 && (
-            <p className="sim-note">
-              {missingLine(level, lostIndices.length, words.length)}
-            </p>
+          {!savedId && editing !== null && words[editing] && (
+            <div
+              className="sheet"
+              role="group"
+              aria-label={`Options for ${words[editing].word}`}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setEditing(null);
+                  setEditText("");
+                }
+              }}
+            >
+              <p className="sheet-title">&ldquo;{cleanWord(words[editing].word) || words[editing].word}&rdquo;</p>
+              <div className="sheet-options">
+                {(lostIndices.includes(editing) ||
+                  isKnownWord(words[editing].word, activeKnownForms)) && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    autoFocus
+                    onClick={
+                      isKnownWord(words[editing].word, activeKnownForms)
+                        ? unmarkKnown
+                        : markKnown
+                    }
+                  >
+                    {isKnownWord(words[editing].word, activeKnownForms)
+                      ? "My class doesn't know this"
+                      : "My class knows this"}
+                  </button>
+                )}
+                <button type="button" className="ghost" onClick={markAsName}>
+                  {words[editing].name ? "Not a name" : "This is a name"}
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveEdit();
+                }}
+              >
+                <input
+                  aria-label={`Correct word ${editing + 1}`}
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                />
+                <button type="submit" className="ghost">
+                  Save
+                </button>
+              </form>
+              <p className="word-edit-hint">
+                Did we mishear you? Fix the text here. Your recording stays the same.
+              </p>
+              <p className="links">
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    setEditing(null);
+                    setEditText("");
+                    void startRecording();
+                  }}
+                >
+                  Said it differently? Record again
+                </button>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    setEditing(null);
+                    setEditText("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </p>
+            </div>
+          )}
+
+          {allClear ? (
+            <div className="clear-block">
+              <p className="count">Nice and clear!</p>
+              {level === 1 && (
+                <p className="small">
+                  Try a harder one: {TEST_SENTENCES[0].sentence}
+                </p>
+              )}
+            </div>
+          ) : (
+            lostIndices.length > 0 && (
+              <p className="count">{missingLine(level, lostIndices.length)}</p>
+            )
           )}
           {returnedIndices.length > 0 && (
             <p className="small">
@@ -1986,16 +2120,6 @@ export default function Home() {
               ))}
             </p>
           )}
-          {allClear && (
-            <div className="clear-block">
-              <p>Nice and clear!</p>
-              {level === 1 && (
-                <p className="small">
-                  Try a harder one: {TEST_SENTENCES[0].sentence}
-                </p>
-              )}
-            </div>
-          )}
 
           {error && (
             <div className="message" role="alert">
@@ -2003,60 +2127,94 @@ export default function Home() {
             </div>
           )}
 
-          {!savedId && (
-            <div className="levels" role="group" aria-label="Learner level">
-              {LEVEL_BUTTONS.map((b) => (
-                <button
-                  key={b.key}
-                  type="button"
-                  className="level"
-                  aria-pressed={level === b.key}
-                  onClick={() => selectLevel(b.key)}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="controls">
-            {lostIndices.length > 0 ? (
+          <div className="act">
+            {needsTap && !playing ? (
               <button
                 type="button"
                 className="primary"
-                onClick={() => void runFixIt()}
+                onClick={() => void playFromStart(levelBufferRef.current)}
               >
-                Fix it
+                Play
+              </button>
+            ) : allClear ? (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void startRecording()}
+              >
+                Try another
               </button>
             ) : (
               <button
                 type="button"
                 className="primary"
-                onClick={() => void playFromStart(levelBufferRef.current)}
+                onClick={() => {
+                  setLevelsOpen(false);
+                  void runFixIt();
+                }}
               >
-                Play again
+                Make it simpler
               </button>
             )}
-            {lostIndices.length > 0 && (
+            <p className="links">
+              {!(needsTap && !playing) && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void playFromStart(levelBufferRef.current)}
+                >
+                  Play again
+                </button>
+              )}
               <button
                 type="button"
-                className="ghost"
-                onClick={() => void playFromStart(levelBufferRef.current)}
+                className="link-btn"
+                aria-expanded={levelsOpen}
+                aria-controls="levels-pop"
+                onClick={() => setLevelsOpen((o) => !o)}
               >
-                Play {levelLabel(level).toLowerCase()} version
+                {levelLabel(level)} <span className="chev" aria-hidden="true" />
               </button>
-            )}
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => void playFromStart(originalRef.current)}
-            >
-              Play original
-            </button>
-            {!savedId && (
-              <button type="button" className="ghost" onClick={() => void startRecording()}>
-                Record again
-              </button>
+            </p>
+            {levelsOpen && (
+              <div className="popover" id="levels-pop">
+                <p className="label">Hear it as</p>
+                {savedId ? (
+                  <p className="small">Saved examples play at Beginner.</p>
+                ) : (
+                  <div className="levels" role="group" aria-label="Learner level">
+                    {LEVEL_BUTTONS.map((b) => (
+                      <button
+                        key={b.key}
+                        type="button"
+                        className="level"
+                        aria-pressed={level === b.key}
+                        onClick={() => selectLevel(b.key)}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <p className="links">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void playFromStart(originalRef.current)}
+                  >
+                    Play original
+                  </button>
+                  {!savedId && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => void startRecording()}
+                    >
+                      Record again
+                    </button>
+                  )}
+                </p>
+              </div>
             )}
           </div>
         </section>

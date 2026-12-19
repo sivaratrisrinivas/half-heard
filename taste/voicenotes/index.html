@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · voicenotes.com</title>
+<style>
+  @font-face { font-family: "Newsreader"; src: url("../../public/fonts/newsreader-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "Inter"; src: url("fonts/inter-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Inter"; src: url("fonts/inter-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  :root { --canvas: #e9e8e3; --canvas-ink: #6e6e6a; }
+  :root {
+    --taste-ground: #faf9f5;
+    --taste-panel: #f2f1ed;
+    --taste-ink: #0d0d0d;
+    --taste-ink-soft: #717171;
+    --taste-line: rgba(13, 13, 13, 0.2);
+    --taste-hair: rgba(13, 13, 13, 0.05);
+    --taste-serif: "Newsreader", Georgia, serif;
+    --taste-sans: "Inter", system-ui, sans-serif;
+    --taste-radius-panel: 40px;
+    --taste-radius-card: 16px;
+    --taste-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · voicenotes.com
+Source:   https://voicenotes.com/ · captured 19 Dec 2026 (1440 desktop, 390 phone)
+Feels:    calm, warm paper, near-black ink, one black pill; a serif headline does all the talking
+Rules:    - Ground #faf9f5, ink #0d0d0d, body grey #717171; panels #f2f1ed; never pure white page or pure black text
+          - Headline serif 500 at 60/68 (−0.03em) desktop, ≈46/52 phone; body sans 18/28 at 400; nothing between 18 and 60
+          - One filled pill per screen: #0d0d0d, white 15px 500, 44px tall, 24px side padding, radius 9999
+          - Hero text column ≈ 42% of the width beside a 40px-radius picture panel; sections 120 apart, 3× their inner gap
+          - Hover is colour only, 200ms cubic-bezier(.4,0,.2,1); entrances fade + 16px rise, 700ms ease-out
+Swaps:    P22 Mackinac Pro (licensed) → Newsreader 500 (OFL). Inter kept (OFL). source.png is the reference:
+          not committed, remove it before sharing
+Avoid:    second accent colours on controls, outlined cards with shadows, bold sans headlines, more than one filled button
+Read by eye: button height, padding and hover colour (from screenshots, not the digest)
+-->
+
+<template id="source" data-name="Source · voicenotes.com first screen, 1440×900" data-w="720">
+  <style>:host { display: block; background: var(--taste-ground); } img { display: block; width: 100%; height: auto; } p { margin: 0; padding: 10px 16px; font: 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }</style>
+  <img src="source.png" alt="The source's first desktop screen, for comparison only">
+  <p>voicenotes.com, desktop 1440×900, 19 Dec 2026. Reference only.</p>
+</template>
+
+<template id="palette" data-name="Palette · warm paper, near-black ink" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 120px; border-radius: 16px; overflow: hidden; outline: 1px solid var(--taste-hair); }
+    .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 16px; margin-top: 20px; }
+    .keys i { display: block; width: 14px; height: 14px; border-radius: 4px; margin-bottom: 8px; outline: 1px solid var(--taste-hair); }
+    .role { color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:68;background:#faf9f5"></div><div style="flex:13;background:#ffffff"></div><div style="flex:11;background:#f2f1ed"></div><div style="flex:5;background:#eaf2f8"></div><div style="flex:2;background:#0d0d0d"></div><div style="flex:1;background:#717171"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#faf9f5"></i>#faf9f5<div class="role">ground · page, 68%</div></div>
+      <div><i style="background:#ffffff"></i>#ffffff<div class="role">surface · floating cards</div></div>
+      <div><i style="background:#f2f1ed"></i>#f2f1ed<div class="role">panel · quiet bands</div></div>
+      <div><i style="background:#eaf2f8"></i>#eaf2f8<div class="role">tint · inside pictures only</div></div>
+      <div><i style="background:#0d0d0d"></i>#0d0d0d<div class="role">ink · headlines, the pill</div></div>
+      <div><i style="background:#717171"></i>#717171<div class="role">ink soft · body, captions</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · a book serif and a quiet sans" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); }
+    .card { padding: 28px; display: grid; gap: 28px; }
+    .fam { display: grid; grid-template-columns: auto 1fr; gap: 6px 28px; align-items: end; }
+    .aa { font-size: 110px; line-height: .8; }
+    .set { font-size: 15px; line-height: 22px; color: var(--taste-ink-soft); word-break: break-all; }
+    .w { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--taste-hair); font-size: 22px; }
+    .w span, .name { font: 400 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    .serif { font-family: var(--taste-serif); font-weight: 500; letter-spacing: -0.03em; }
+    .sans { font-family: var(--taste-sans); }
+  </style>
+  <div class="card">
+    <div class="fam serif">
+      <div class="aa">Aa</div><div class="set serif" style="letter-spacing:0">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+      <div class="w" style="font-weight:500">Say it once, clearly. <span>500 · headlines only</span></div>
+      <div class="name">Newsreader (OFL) — swap for P22 Mackinac Pro Medium</div>
+    </div>
+    <div class="fam sans">
+      <div class="aa">Aa</div><div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+      <div class="w" style="font-weight:500">Start a new note <span>500 · buttons, labels</span></div>
+      <div class="w" style="font-weight:400">Everything you said, kept. <span>400 · body, captions</span></div>
+      <div class="name">Inter (OFL)</div>
+    </div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · serif display to small caption" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 210px; align-items: baseline; gap: 24px; padding: 14px 28px; border-top: 1px solid var(--taste-hair); }
+    .row:first-child { border-top: 0; padding-top: 28px; }
+    .row:last-child { padding-bottom: 28px; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="row"><span style="font: 500 60px/68px var(--taste-serif); letter-spacing: -0.03em">Quiet notes</span><span class="label">display · serif 500 · 60/68 · −0.03em</span></div>
+  <div class="row"><span style="font: 500 18px/28px var(--taste-sans); letter-spacing: -0.009em">Press once to begin</span><span class="label">step title · 500 · 18/28 · −0.009em</span></div>
+  <div class="row"><span style="font: 400 18px/28px var(--taste-sans); color: #1d1d1d">Talk the way you would to a friend. We keep the words.</span><span class="label">lead · 400 · 18/28 · 0</span></div>
+  <div class="row"><span style="font: 400 15px/22px var(--taste-sans); color: var(--taste-ink-soft)">Works the same on a phone or a laptop.</span><span class="label">body · 400 · 15/22 · 0</span></div>
+  <div class="row"><span style="font: 400 13px/20px var(--taste-sans); color: var(--taste-ink-soft)">Nothing is shared unless you choose to.</span><span class="label">caption · 400 · 13/20 · 0</span></div>
+</template>
+
+<template id="signature" data-name="Signature · serif headline beside a soft rounded picture" data-w="960">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .hero { display: grid; grid-template-columns: 42fr 50fr; gap: 8%; align-items: center; padding: 64px 56px; }
+    h1 { margin: 0; font: 500 50px/57px var(--taste-serif); letter-spacing: -0.03em; }
+    p { margin: 24px 0 28px; font-size: 16px; line-height: 25px; color: #1d1d1d; }
+    .pill:focus-visible { outline: 2px solid #0d0d0d; outline-offset: 3px; }
+    .pill { display: inline-flex; align-items: center; height: 40px; padding: 0 22px; border: 0; border-radius: 9999px; background: var(--taste-ink); color: #fff; font: 500 14px/1 var(--taste-sans); }
+    .pic { position: relative; aspect-ratio: 1 / 1.04; border-radius: 34px; overflow: hidden;
+           background: radial-gradient(60% 45% at 80% 85%, #fff7e8 0%, transparent 70%), radial-gradient(50% 40% at 15% 20%, #ffe3c7 0%, transparent 70%), linear-gradient(160deg, #f6d7b8 0%, #f2c6a5 40%, #e8b79a 100%); }
+    .sun { position: absolute; width: 38%; aspect-ratio: 1; border-radius: 50%; left: 31%; top: 14%; background: radial-gradient(circle at 40% 35%, #fff4dc, #ffd59a 60%, #f6b980); filter: blur(1px); }
+    .float { position: absolute; left: 12%; right: 12%; bottom: 18%; padding: 16px 18px; border-radius: 22px; background: rgba(255,255,255,.82); backdrop-filter: blur(24px); box-shadow: 0 24px 60px -12px rgba(0,0,0,.25); display: flex; align-items: center; gap: 12px; }
+    .dot { width: 30px; height: 30px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.08); display: grid; place-items: center; }
+    .dot i { width: 10px; height: 10px; border-radius: 2px; background: #e5484d; }
+    .bars { display: flex; gap: 2px; align-items: center; flex: 1; }
+    .bars b { width: 3px; border-radius: 2px; background: #0d0d0d; opacity: .7; }
+    .t { font-size: 12px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="hero">
+    <div>
+      <h1>A gentler way to keep what you say.</h1>
+      <p>Speak for a minute and leave with a tidy page. No setup, nothing to learn.</p>
+      <button class="pill" type="button">Begin a note</button>
+    </div>
+    <div class="pic" role="img" aria-label="A warm peach sky with a low sun and a frosted recording card floating over it">
+      <div class="sun"></div>
+      <div class="float">
+        <div class="bars"><b style="height:8px"></b><b style="height:14px"></b><b style="height:20px"></b><b style="height:12px"></b><b style="height:18px"></b><b style="height:9px"></b><b style="height:16px"></b><b style="height:6px"></b><b style="height:12px"></b></div>
+        <span class="t">0:24</span>
+        <span class="dot"><i></i></span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="primary-button" data-name="Button · filled pill and outline pill, every state" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 16px 18px; padding: 28px; align-items: center; }
+    .label { font-size: 12px; color: var(--taste-ink-soft); }
+    button { height: 44px; padding: 0 24px; border-radius: 9999px; font: 500 15px/1 var(--taste-sans); cursor: pointer;
+             transition: color .2s var(--taste-ease), background-color .2s var(--taste-ease), border-color .2s var(--taste-ease), transform .15s var(--taste-ease); }
+    .primary { border: 0; color: #fff; background: #0d0d0d; } .primary:hover, .primary.is-hover { background: #2b2b2b; }
+    .secondary { border: 1.5px solid #0d0d0d; color: #0d0d0d; background: transparent; } .secondary:hover, .secondary.is-hover { background: rgba(13,13,13,.05); }
+    button:active, button.is-press { transform: scale(.98); }
+    button:focus-visible, button.is-focus { outline: 2px solid #0d0d0d; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="grid">
+    <span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span>
+    <button class="primary" type="button">Begin</button><button class="primary is-hover" type="button">Begin</button><button class="primary is-press" type="button">Begin</button><button class="primary is-focus" type="button">Begin</button>
+    <button class="secondary" type="button">Later</button><button class="secondary is-hover" type="button">Later</button><button class="secondary is-press" type="button">Later</button><button class="secondary is-focus" type="button">Later</button>
+  </div>
+</template>
+
+<template id="text-link" data-name="Link · nav text, rest and hover" data-w="360">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    nav { display: flex; gap: 40px; padding: 32px 28px; }
+    a { font-size: 16px; color: #0d0d0d; text-decoration: none; transition: color .2s var(--taste-ease); }
+    a:hover, a.is-hover { color: #717171; }
+    a:focus-visible { outline: 2px solid #0d0d0d; outline-offset: 4px; border-radius: 4px; }
+    @media (prefers-reduced-motion: reduce) { a { transition: none; } }
+  </style>
+  <nav><a href="#">Guides</a><a href="#" class="is-hover">Plans</a><a href="#">Sign in</a></nav>
+</template>
+
+<template id="step" data-name="Card · numbered step with soft panel" data-w="420">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-ink); }
+    .wrap { padding: 28px; }
+    .panel { height: 170px; border-radius: 16px; outline: 1px solid var(--taste-hair); background: linear-gradient(180deg, #eaf2f8, #f4f7f9); display: grid; place-items: center; }
+    .mini { width: 70%; padding: 14px 16px; border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.05); display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+    .stop { height: 28px; padding: 0 12px; border-radius: 9999px; background: #ef4444; color: #fff; font: 500 13px/28px var(--taste-sans); }
+    h3 { display: flex; gap: 14px; margin: 26px 0 12px; font: 500 18px/24px var(--taste-sans); letter-spacing: -0.009em; }
+    h3 span { color: var(--taste-ink-soft); font-weight: 400; }
+    p { margin: 0 0 0 26px; font-size: 15px; line-height: 22px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="panel"><div class="mini"><span>Morning thoughts</span><span class="stop">Stop</span></div></div>
+    <h3><span>2</span>Keep talking</h3>
+    <p>Say what comes to mind. The page fills in as you go.</p>
+  </div>
+</template>
+
+<template id="corners" data-name="Corners and depth · panel, card, chip, pill" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); font: 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    .row { display: flex; gap: 20px; align-items: end; padding: 28px; }
+    .t { display: grid; gap: 10px; justify-items: center; }
+    .b { background: #fff; }
+  </style>
+  <div class="row">
+    <div class="t"><div class="b" style="width:150px;height:150px;border-radius:40px;background:#f2f1ed"></div>40 · picture panel</div>
+    <div class="t"><div class="b" style="width:110px;height:110px;border-radius:16px;outline:1px solid rgba(13,13,13,.05)"></div>16 · card</div>
+    <div class="t"><div class="b" style="width:90px;height:60px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05)"></div>12 · float</div>
+    <div class="t"><div style="width:90px;height:36px;border-radius:9999px;background:#0d0d0d"></div>9999 · pill</div>
+  </div>
+</template>
+
+<template id="rise" data-name="Motion · fade and rise on entrance" data-w="480" data-h="240">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .box { padding: 44px 40px; }
+    .box > * { opacity: 0; transform: translateY(16px); transition: opacity .7s ease-out, transform .7s ease-out; }
+    .on > * { opacity: 1; transform: none; }
+    .box > :nth-child(2) { transition-delay: 90ms; } .box > :nth-child(3) { transition-delay: 180ms; }
+    h4 { margin: 0; font: 500 34px/40px var(--taste-serif); letter-spacing: -0.03em; color: #0d0d0d; }
+    p { margin: 12px 0 18px; font-size: 15px; color: #717171; }
+    span { display: inline-block; height: 36px; padding: 0 18px; border-radius: 9999px; background: #0d0d0d; color: #fff; font: 500 14px/36px var(--taste-sans); }
+    @media (prefers-reduced-motion: reduce) { .box > * { transition: none; opacity: 1; transform: none; } }
+    .pause { position: absolute; right: 12px; bottom: 12px; font: 12px var(--taste-sans); background: none; border: 0; color: #717171; cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid #0d0d0d; outline-offset: 2px; border-radius: 2px; }
+  </style>
+  <div class="box"><h4>Ready when you are.</h4><p>Your first note takes a minute.</p><span>Begin</span></div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('rise', (root) => {
+    const box = root.querySelector('.box'), btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { box.classList.add('on'); btn.hidden = true; return }
+    let on = false, paused = false
+    const tick = () => { if (paused) return; on = !on; box.classList.toggle('on', on) }
+    tick()
+    const id = setInterval(tick, 2400)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="application" data-name="Application · a confirm dialog in the same taste" data-w="520">
+  <style>
+    :host { display: block; background: #f2f1ed; font-family: var(--taste-sans); color: var(--taste-ink); }
+    .wrap { padding: 40px; }
+    .dialog { background: var(--taste-ground); border-radius: 24px; padding: 36px 32px 28px; box-shadow: 0 24px 60px -12px rgba(0,0,0,.25); }
+    h5 { margin: 0; font: 500 32px/38px var(--taste-serif); letter-spacing: -0.03em; }
+    p { margin: 14px 0 28px; font-size: 16px; line-height: 25px; color: #717171; }
+    .acts { display: flex; align-items: center; gap: 24px; }
+    button { height: 44px; padding: 0 24px; border: 0; border-radius: 9999px; background: #0d0d0d; color: #fff; font: 500 15px/1 var(--taste-sans); cursor: pointer; transition: background-color .2s var(--taste-ease); }
+    button:hover { background: #2b2b2b; }
+    button:focus-visible, a:focus-visible { outline: 2px solid #0d0d0d; outline-offset: 3px; }
+    a { font-size: 15px; color: #0d0d0d; text-decoration: none; transition: color .2s var(--taste-ease); border-radius: 4px; }
+    a:hover { color: #717171; }
+    @media (prefers-reduced-motion: reduce) { a, button { transition: none; } }
+  </style>
+  <div class="wrap"><div class="dialog">
+    <h5>Leave this note?</h5>
+    <p>You haven't saved it yet. If you leave now, what you said is gone.</p>
+    <div class="acts"><button type="button">Keep it</button><a href="#">Leave anyway</a></div>
+  </div></div>
+</template>
+</body>
+</html>
