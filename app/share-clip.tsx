@@ -35,15 +35,22 @@ type ShareClipProps = {
   suggestion: string;
   levelName: string;
   ensureCtx: () => AudioContext;
+  // Show the opening button as the screen's main action.
+  primary?: boolean;
 };
 
 // The app's own palette and blur amount (globals.css).
+const PAPER = "#faf9f5";
+const PAPER_INK = "#0d0d0d";
+const PAPER_SOFT = "#565656";
 const BOARD = "#1b3a2d";
 const INK = "#f5f2e6";
-const MUTED = "#c9d4c8";
 const YELLOW = "#ffd84d";
 const YELLOW_INK = "#15261d";
 const FONT = '"Atkinson Hyperlegible", system-ui, sans-serif';
+const SERIF = '"Newsreader", Georgia, serif';
+// The green panel that holds the sentence, as on the page.
+const PANEL = { x: 30, y: 380, w: CLIP_W - 60, h: 1160, r: 72 };
 const BLUR_EM = 0.12; // matches --blur
 
 const MP4_TYPES = [
@@ -70,6 +77,11 @@ function pickMime(): { mime: string; format: "mp4" | "webm" } | null {
     }
   }
   return null;
+}
+
+// The Compare screen uses this to pick its main button.
+export function canMakeClip(): boolean {
+  return clipSupported() && pickMime() !== null;
 }
 
 function clipSupported(): boolean {
@@ -103,7 +115,7 @@ function layoutSentence(
   audioOffset: number,
 ): LaidBlock {
   const maxWidth = 940;
-  const maxHeight = 1150;
+  const maxHeight = 1000;
   const lost = new Set(lostIndices);
   let chosen: { lines: { text: string; width: number }[][]; fontSize: number } | null =
     null;
@@ -225,7 +237,7 @@ function drawEyebrow(
 ) {
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = MUTED;
+  ctx.fillStyle = PAPER_SOFT;
   ctx.font = `700 42px ${FONT}`;
   try {
     ctx.letterSpacing = "0.1em";
@@ -233,7 +245,7 @@ function drawEyebrow(
     // older browsers: plain spacing is fine
   }
   ctx.textAlign = "center";
-  ctx.fillText(text, CLIP_W / 2, 300);
+  ctx.fillText(text, CLIP_W / 2, 310);
   try {
     ctx.letterSpacing = "0em";
   } catch {
@@ -315,11 +327,16 @@ function drawSentenceBeat(
 
 function drawFrame(ctx: CanvasRenderingContext2D, t: number, data: DrawData) {
   ctx.save();
-  ctx.fillStyle = BOARD;
+  ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, CLIP_W, CLIP_H);
   const clamped = Math.max(0, Math.min(t, data.total));
   const beat = beatAt(data.beats, clamped) as ClipBeat;
   const b = clamped - beat.start;
+  if (beat.kind !== "end") {
+    ctx.fillStyle = BOARD;
+    roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, PANEL.r);
+    ctx.fill();
+  }
   if (beat.kind === "before") {
     drawSentenceBeat(ctx, data.before, b, `BEFORE · ${data.levelName}`);
   } else if (beat.kind === "suggestion") {
@@ -348,15 +365,18 @@ function drawFrame(ctx: CanvasRenderingContext2D, t: number, data: DrawData) {
     const heardW = ctx.measureText("Heard").width;
     const space = ctx.measureText(" ").width;
     const x0 = CLIP_W / 2 - (halfW + space + heardW) / 2;
-    ctx.fillStyle = INK;
+    ctx.fillStyle = PAPER_INK;
     ctx.fillText("Half", x0, CLIP_H / 2);
     ctx.filter = `blur(${(size * BLUR_EM).toFixed(1)}px)`;
     ctx.fillText("Heard", x0 + halfW + space, CLIP_H / 2);
     ctx.filter = "none";
-    ctx.fillStyle = MUTED;
-    ctx.font = `400 48px ${FONT}`;
     ctx.textAlign = "center";
-    ctx.fillText("half-heard.vercel.app", CLIP_W / 2, CLIP_H / 2 + 110);
+    ctx.fillStyle = PAPER_INK;
+    const line = layoutText(ctx, "Hear which words your students may miss.", `500 64px ${SERIF}`, 900);
+    line.lines.forEach((l, i) => ctx.fillText(l, CLIP_W / 2, CLIP_H / 2 + 170 + i * line.lineHeight));
+    ctx.fillStyle = PAPER_SOFT;
+    ctx.font = `400 48px ${FONT}`;
+    ctx.fillText("half-heard.vercel.app", CLIP_W / 2, CLIP_H / 2 + 200 + line.lines.length * line.lineHeight);
     ctx.restore();
   }
   ctx.restore();
@@ -377,6 +397,7 @@ export default function ShareClip(props: ShareClipProps) {
     suggestion,
     levelName,
     ensureCtx,
+    primary = false,
   } = props;
   const [ui, setUi] = useState<Ui>("button");
   const [progress, setProgress] = useState(0);
@@ -501,6 +522,7 @@ export default function ShareClip(props: ShareClipProps) {
         await Promise.all([
           document.fonts.load(`700 96px ${FONT.replace(/"/g, "")}`),
           document.fonts.load(`400 48px ${FONT.replace(/"/g, "")}`),
+          document.fonts.load(`500 64px ${SERIF.replace(/"/g, "")}`),
         ]);
       } catch {
         // system-ui fallback still draws
@@ -701,7 +723,11 @@ export default function ShareClip(props: ShareClipProps) {
 
   if (ui === "button") {
     return (
-      <button type="button" className="ghost" onClick={() => setUi("panel")}>
+      <button
+        type="button"
+        className={primary ? "primary" : "link-btn"}
+        onClick={() => setUi("panel")}
+      >
         Share clip
       </button>
     );
@@ -723,7 +749,7 @@ export default function ShareClip(props: ShareClipProps) {
           <button type="button" className="primary" onClick={() => void makeClip()}>
             Make the clip
           </button>
-          <button type="button" className="ghost" onClick={() => setUi("button")}>
+          <button type="button" className="link-btn" onClick={() => setUi("button")}>
             Not now
           </button>
         </div>
@@ -745,7 +771,7 @@ export default function ShareClip(props: ShareClipProps) {
         </div>
         <p className="small">Keep this tab open and on screen while it&rsquo;s made.</p>
         <div className="controls">
-          <button type="button" className="ghost" onClick={cancel}>
+          <button type="button" className="link-btn" onClick={cancel}>
             Cancel
           </button>
         </div>
@@ -794,7 +820,7 @@ export default function ShareClip(props: ShareClipProps) {
         {canShare && (
           <button
             type="button"
-            className="ghost"
+            className="link-btn"
             onClick={() => {
               const blob = blobRef.current;
               if (!blob || !clipUrl) return;
@@ -815,10 +841,10 @@ export default function ShareClip(props: ShareClipProps) {
             Share
           </button>
         )}
-        <button type="button" className="ghost" onClick={() => void makeClip()}>
+        <button type="button" className="link-btn" onClick={() => void makeClip()}>
           Make it again
         </button>
-        <button type="button" className="ghost" onClick={closePanel}>
+        <button type="button" className="link-btn" onClick={closePanel}>
           Back
         </button>
       </div>

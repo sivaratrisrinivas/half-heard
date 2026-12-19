@@ -28,14 +28,14 @@ A web page. A new English teacher records one instruction. The page plays their 
 
 This is the whole product. Anything that does not serve it is out of scope.
 
-1. The page shows one button, **Record**, and the line "Say something you would tell your class."
-2. The teacher says: "Could you grab the scissors from the drawer and cut along the dotted line?"
-3. The sentence appears as text.
-4. They press **Beginner** and hear their own recording with grab, scissors, drawer and dotted muffled, while the same four words blur on screen in time with the audio.
-5. They press **Elementary**. "Scissors" and "drawer" come back. They press **Intermediate**. Everything comes back.
-6. They go back to Beginner and press **Fix it**. It shows "Take the scissors. Cut on this line." and the hint "Hold up the scissors."
-7. They record the new sentence in their own voice and hear it as a beginner. The words muffled are the ones they actually said, even if they differ from the suggestion.
-8. They press **Share** and get a short before-and-after clip.
+1. The first screen says "Hear which words your students may miss." and "Say one instruction. We'll muffle the words a beginner may not know." A green panel shows the scissors sentence with its hard words slowly blurring. One button, **Record**, and a small link, **Hear an example**.
+2. The teacher taps Record (sound movement and time left on screen), says: "Could you grab the scissors from the drawer and cut along the dotted line?", then taps **Stop**.
+3. The muffled Beginner version plays by itself (if the browser blocks autoplay, one **Play** button appears). The sentence sits in the green panel and grab, scissors, drawer and dotted blur in time with the audio. The page says "A beginner may miss 4 words."
+4. The small **Beginner** link opens the levels. **Elementary**: "scissors" and "drawer" come back. **Intermediate**: everything comes back. Tapping a word opens its options (correct it, "This is a name", "My class knows this").
+5. Back at Beginner they press **Make it simpler**. It shows "Take the scissors. Cut on this line." with the hint "Hold up the scissors." right beside "scissors". Small links: **Another idea**, **Write my own**.
+6. They press **Say it yourself**, record the new sentence in their own voice and hear it as a beginner. The words muffled are the ones they actually said, even if they differ from the suggestion.
+7. **Compare** shows the drop ("4 words to 1") largest, then Before and Now with the missed words for each. They press **Share clip** and get a short before-and-after clip. Small links: **Play both** and, for live recordings, **Say it again** and **Change level** (Start again is in the header).
+8. If no words are lost, the page says "Nice and clear!" with one button, **Try another**. Errors stay on the screen where they happened, with one main button for the next step.
 
 ## Why
 
@@ -124,7 +124,7 @@ The model suggests and the word list decides. Never show a fix as "clear" if the
 - Session state: the live-session count lives in localStorage (two live sessions per browser).
 - Simple per-visitor limits on ElevenLabs and Fireworks calls (transcriptions and Fix-it requests).
 - Recording caps at 15 seconds, with a gentle "keep it to one instruction" note.
-- Saved examples: two journeys behind "Hear an example" (stomach ache first, scissors second), pre-recorded and pre-muffled at Beginner ahead of time, no microphone or API calls, labeled as saved examples. Each walks hear it → fix it → compare and skips the recording step. Every fixed version passes the same word-level check or shows a hint.
+- Saved examples: two journeys behind "Hear an example" (scissors first, the sentence shown on the first screen; stomach ache second, from the first example's Compare screen with "Another example"), pre-recorded and pre-muffled at Beginner ahead of time, no microphone or API calls, labeled as saved examples. Each walks hear it → fix it → compare and skips the recording step. Every fixed version passes the same word-level check or shows a hint.
   1. "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." → "Srinivas is late to class because his stomach hurts. He needs to see the doctor and get medicine." (hint: point to your stomach)
   2. "Could you grab the scissors from the drawer and cut along the dotted line?" → "Take the scissors, cut on this line." (hint: hold up the scissors)
 
@@ -187,3 +187,5 @@ None. The voice method was decided in ticket 00: muffle the real recording.
 ## Look
 
 Name: **Half Heard**, two words. Links and repository: `half-heard`. In the logo, "Half" is sharp and "Heard" is blurred. Lost words in the app blur the same way. Large type, few controls, and works with the sound off.
+
+Redesign (19 Dec 2026, branch `redesign`): warm off-white page `#faf9f5`, near-black text `#0d0d0d`, one near-black pill button per screen (at least 56 px tall), large rounded corners. Headlines in Newsreader (SIL OFL, self-hosted); everything else in Atkinson Hyperlegible. Board green `#1b3a2d` is one large rounded panel that holds the sentence; highlighter yellow `#ffd84d` marks only the word being spoken. Anything besides the main action is a small text link or opens when tapped, over the page, so nothing moves. Footer: "A simulation. Real learners differ." and About. Link preview text: "Hear your own classroom instruction the way a beginner may hear it." Spacing, type scale and restraint learned from voicenotes.com (`taste/voicenotes/`); no artwork, logo, text or code copied.

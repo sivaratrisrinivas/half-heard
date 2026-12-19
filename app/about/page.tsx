@@ -84,12 +84,13 @@ export default function About() {
             licence.
           </li>
           <li>
-            Typeface: Atkinson Hyperlegible, Braille Institute, used under the
-            SIL Open Font License 1.1.
+            Typefaces: Atkinson Hyperlegible, Braille Institute, and Newsreader,
+            Production Type, both used under the SIL Open Font License 1.1.
           </li>
         </ul>
       </article>
       <footer className="foot">
+        <p>A simulation. Real learners differ.</p>
         <p>
           <Link href="/">Back to Half Heard</Link>
         </p>

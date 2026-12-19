@@ -28,7 +28,7 @@ import {
   readLiveSessions,
   resetLiveSessions,
 } from "../lib/sessions.mjs";
-import ShareClip from "./share-clip";
+import ShareClip, { canMakeClip } from "./share-clip";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
@@ -301,6 +301,9 @@ export default function Home() {
   // The browser blocked autoplay: show one Play button instead.
   const [needsTap, setNeedsTap] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
+  // The server's per-visitor or daily limit was reached (saved examples
+  // still work): the error screen's main button offers an example.
+  const [limitHit, setLimitHit] = useState(false);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -509,7 +512,7 @@ export default function Home() {
       const db = 20 * Math.log10(rms + 1e-7);
       const level = Math.max(0, Math.min(1, (db + 50) / 40));
       const bar = levelBarRef.current;
-      if (bar) bar.style.transform = `scaleX(${Math.max(0.03, level)})`;
+      if (bar) bar.style.setProperty("--lvl", Math.max(0.04, level).toFixed(3));
       const now = performance.now();
       if (rms < 0.008) {
         if (quietSinceRef.current === null) quietSinceRef.current = now;
@@ -729,12 +732,15 @@ export default function Home() {
     setNote("");
     setNeedsTap(false);
     setLevelsOpen(false);
+    setLimitHit(false);
+    setSessionBlocked(false);
     setStep("ready");
   }
 
   async function startRecording() {
     setError("");
     setNote("");
+    setLimitHit(false);
     stopMeter();
     const used = readLiveSessions(window.localStorage);
     setSessionsUsed(used);
@@ -1018,6 +1024,7 @@ export default function Home() {
           typeof json.error === "string"
         ) {
           setError(json.error);
+          setLimitHit(true);
           setCanRetryBefore(false);
         } else {
           setError(SERVICE_FAILED);
@@ -1643,6 +1650,12 @@ export default function Home() {
     fixedWords.length > 0 &&
     fixedLostIndices.length === 0;
 
+  // A live recording of the teacher's own voice is on screen, being made,
+  // or kept for a retry after an error.
+  const hasLiveRecording =
+    !savedId &&
+    (step === "recording" || step === "working" || words.length > 0 || canRetryBefore);
+
   // Browser Back: on any screen after the first, Back returns to the first
   // screen. If a live recording would be lost, ask first. Reloading or
   // closing the tab with a live recording also asks.
@@ -1650,8 +1663,8 @@ export default function Home() {
   const pushedRef = useRef(false);
   useEffect(() => {
     backRef.current = {
-      active: step !== "ready",
-      live: step !== "ready" && !savedId,
+      active: step !== "ready" || Boolean(error) || sessionBlocked,
+      live: hasLiveRecording,
       goHome,
     };
   });
@@ -1692,7 +1705,7 @@ export default function Home() {
   }, []);
 
   function confirmGoHome() {
-    if (!savedId && !window.confirm("Leave this recording? It will be lost.")) return;
+    if (hasLiveRecording && !window.confirm("Leave this recording? It will be lost.")) return;
     goHome();
   }
 
@@ -1702,7 +1715,7 @@ export default function Home() {
         <span className="logo-half">Half</span>{" "}
         <span className="logo-heard" aria-hidden="true">Heard</span>
       </span>
-      {step !== "ready" && (
+      {(step !== "ready" || error || sessionBlocked) && (
         <button type="button" className="top-link" onClick={confirmGoHome}>
           Start again
         </button>
@@ -1769,6 +1782,43 @@ export default function Home() {
     </footer>
   );
 
+  const secondsLeft = (t: number) => {
+    const left = Math.max(0, Math.ceil(MAX_SECONDS - t));
+    return `${left} ${left === 1 ? "second" : "seconds"} left`;
+  };
+
+  const soundBars = (
+    <div className="bars" ref={levelBarRef} role="img" aria-label="Live sound level">
+      {[0.45, 0.75, 1, 0.8, 0.55, 0.9, 0.6].map((k, i) => (
+        <span key={i} style={{ "--k": k } as React.CSSProperties} />
+      ))}
+    </div>
+  );
+
+  // A sentence as plain words on the board, with each hint right beside
+  // the word it belongs to (first match only).
+  function boardSentence(text: string, hints: FixHint[] = []) {
+    const left = new Map(hints.map((h) => [normFixWord(h.word), h.hint]));
+    return text
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((tok, i) => {
+        const key = normFixWord(tok);
+        const hint = left.get(key);
+        if (hint) left.delete(key);
+        return (
+          <Fragment key={`${tok}-${i}`}>
+            <span className="word">{tok}</span>{" "}
+            {hint && (
+              <>
+                <span className="hint-chip">{capFirst(hint)}</span>{" "}
+              </>
+            )}
+          </Fragment>
+        );
+      });
+  }
+
   // While recording the new version, show only the new sentence, very large.
   if (
     step === "result" &&
@@ -1776,41 +1826,43 @@ export default function Home() {
     (fixedStep === "recording" || fixedStep === "working")
   ) {
     return (
-      <main className="focused">
-        <p className="say-it-sentence">{currentOption.suggestion}</p>
-        {fixedStep === "recording" ? (
-          <>
-            <div className="meter-block">
-              <p className="label">Sound level</p>
-              <div className="meter" role="img" aria-label="Live sound level">
-                <div className="meter-fill" ref={levelBarRef} />
-              </div>
+      <div className="app">
+        {header}
+        <p className="sr-only" aria-live="polite">
+          {fixedStep === "recording" ? "Recording your new sentence." : "Working… turning your new sentence into text."}
+        </p>
+        <section className="screen result">
+          <p className="eyebrow">Say this</p>
+          <div className="board">
+            <div className="words flow say-it">{boardSentence(capFirst(currentOption.suggestion))}</div>
+          </div>
+          {fixedStep === "recording" ? (
+            <div className="act">
+              {soundBars}
+              <p className="timer">{secondsLeft(fixedElapsed)}</p>
+              {micQuiet && (
+                <p className="quiet-note" role="status">
+                  Move closer to the microphone
+                </p>
+              )}
+              <button type="button" className="primary" onClick={stopFixedRecording}>
+                Stop
+              </button>
             </div>
-            {micQuiet && (
-              <p className="quiet-note" role="status">
-                Move closer to the microphone
+          ) : (
+            <div className="act">
+              <p className="working-text" aria-live="polite">
+                Turning your new sentence into text…
               </p>
-            )}
-            <p className="timer" aria-live="polite">
-              Recording… {fixedElapsed.toFixed(1)}s / {MAX_SECONDS}s
-            </p>
-            <button type="button" className="primary" onClick={stopFixedRecording}>
-              Stop
-            </button>
-          </>
-        ) : (
-          <>
-            <p className="working-text" aria-live="polite">
-              Turning your new sentence into text…
-            </p>
-            {fixedSlow && (
-              <p className="small" role="status">
-                Still working… slow connections can take a little longer.
-              </p>
-            )}
-          </>
-        )}
-      </main>
+              {fixedSlow && (
+                <p className="small" role="status">
+                  Still working… slow connections can take a little longer.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
     );
   }
 
@@ -1819,6 +1871,31 @@ export default function Home() {
   const showFix =
     step === "result" && !showCompare && lostIndices.length > 0 && fixState !== "idle";
   const showHear = step === "result" && !showCompare && !showFix && words.length > 0;
+  const showError = step === "ready" && (Boolean(error) || sessionBlocked);
+  const clipOk = showCompare && canMakeClip();
+  const exampleLinks = (skip?: SavedExampleId) => (
+    <>
+      {skip !== "scissors" && (
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() => void openSavedExample("scissors")}
+        >
+          Try the scissors example
+        </button>
+      )}
+      {skip !== "stomach" && (
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() => void openSavedExample("stomach")}
+        >
+          Try the stomach ache example
+        </button>
+      )}
+    </>
+  );
+  const sentenceText = words.map((w) => w.word).join(" ");
 
   return (
     <div className="app">
@@ -1827,7 +1904,7 @@ export default function Home() {
         {stepText}
       </p>
 
-      {step === "ready" && (
+      {step === "ready" && !showError && (
         <section className="screen home">
           <div className="home-head">
             <h1 className="headline">Hear which words your students may miss.</h1>
@@ -1856,105 +1933,91 @@ export default function Home() {
             <button
               type="button"
               className="link-btn"
-              onClick={() => void openSavedExample("stomach")}
+              onClick={() => void openSavedExample("scissors")}
             >
               Hear an example
             </button>
-            {sessionBlocked && (
-              <div className="message" role="alert">
-                <p>
-                  You&rsquo;ve tried the two live sessions in this browser. You
-                  can still hear the saved examples.
-                </p>
-                <p className="links">
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => void openSavedExample("stomach")}
-                  >
-                    Try the stomach ache example
-                  </button>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => void openSavedExample("scissors")}
-                  >
-                    Try the scissors example
-                  </button>
-                </p>
-              </div>
-            )}
-            {error && (
-              <div className="message" role="alert">
-                <p>{error}</p>
-                <p className="links">
-                  {canRetryBefore && (
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={retryBefore}
-                    >
-                      Try again with this recording
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => void openSavedExample("stomach")}
-                  >
-                    Try the stomach ache example
-                  </button>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => void openSavedExample("scissors")}
-                  >
-                    Try the scissors example
-                  </button>
-                </p>
-              </div>
-            )}
             {note && <p className="small">{note}</p>}
           </div>
         </section>
       )}
 
-      {step === "recording" && (
-        <section className="screen stage-prompt">
-          <p className="prompt">Say something you would tell your class.</p>
-          <div className="meter-block">
-            <p className="label">Sound level</p>
-            <div className="meter" role="img" aria-label="Live sound level">
-              <div className="meter-fill" ref={levelBarRef} />
-            </div>
+      {showError && (
+        <section className="screen result">
+          <div className="message" role="alert">
+            {sessionBlocked ? (
+              <p>
+                You&rsquo;ve tried the two live sessions in this browser. You
+                can still hear the saved examples.
+              </p>
+            ) : (
+              <p>{error}</p>
+            )}
           </div>
-          {micQuiet && (
-            <p className="quiet-note" role="status">
-              Move closer to the microphone
-            </p>
-          )}
-          <p className="timer" aria-live="polite">
-            Recording… {elapsed.toFixed(1)}s / {MAX_SECONDS}s
-          </p>
-          <button type="button" className="primary" onClick={stopRecording}>
-            Stop
-          </button>
-          <p className="small">Up to {MAX_SECONDS} seconds. Keep it to one instruction.</p>
+          {note && <p className="small">{note}</p>}
+          <div className="act">
+            {sessionBlocked || limitHit ? (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void openSavedExample("scissors")}
+                >
+                  Hear an example
+                </button>
+                <p className="links">{exampleLinks("scissors")}</p>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() =>
+                    canRetryBefore ? retryBefore() : void startRecording()
+                  }
+                >
+                  {canRetryBefore ? "Try again with this recording" : "Try again"}
+                </button>
+                <p className="links">{exampleLinks()}</p>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
+      {step === "recording" && (
+        <section className="screen result">
+          <p className="eyebrow">Recording</p>
+          <h1 className="prompt">Say one instruction to your class.</h1>
+          <div className="act">
+            {soundBars}
+            <p className="timer">{secondsLeft(elapsed)}</p>
+            {micQuiet && (
+              <p className="quiet-note" role="status">
+                Move closer to the microphone
+              </p>
+            )}
+            <button type="button" className="primary" onClick={stopRecording}>
+              Stop
+            </button>
+          </div>
         </section>
       )}
 
       {step === "working" && (
-        <section className="screen working">
-          <p className="working-text" aria-live="polite">
-            {exampleLoading
-              ? "Loading the saved example…"
-              : "Turning your recording into text…"}
-          </p>
-          {beforeSlow && !exampleLoading && (
-            <p className="small" role="status">
-              Still working… slow connections can take a little longer.
+        <section className="screen result">
+          <div className="act">
+            <p className="working-text" aria-live="polite">
+              {exampleLoading
+                ? "Loading the saved example…"
+                : "Turning your recording into text…"}
             </p>
-          )}
+            {beforeSlow && !exampleLoading && (
+              <p className="small" role="status">
+                Still working… slow connections can take a little longer.
+              </p>
+            )}
+          </div>
         </section>
       )}
 
@@ -1983,7 +2046,7 @@ export default function Home() {
                     key={`${w.word}-${i}`}
                     type="button"
                     className={cls.join(" ")}
-                    aria-expanded={editing === i}
+                    aria-haspopup="dialog"
                     title={
                       w.name
                         ? "Name — never muffled"
@@ -1991,11 +2054,10 @@ export default function Home() {
                           ? "Your class knows this"
                           : undefined
                     }
-                    onClick={() =>
-                      editing === i
-                        ? (setEditing(null), setEditText(""))
-                        : startEdit(i)
-                    }
+                    onClick={() => {
+                      setLevelsOpen(false);
+                      startEdit(i);
+                    }}
                   >
                     {w.word}
                   </button>
@@ -2004,128 +2066,38 @@ export default function Home() {
             </div>
           </div>
 
-          {!savedId && editing !== null && words[editing] && (
-            <div
-              className="sheet"
-              role="group"
-              aria-label={`Options for ${words[editing].word}`}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setEditing(null);
-                  setEditText("");
-                }
-              }}
-            >
-              <p className="sheet-title">&ldquo;{cleanWord(words[editing].word) || words[editing].word}&rdquo;</p>
-              <div className="sheet-options">
-                {(lostIndices.includes(editing) ||
-                  isKnownWord(words[editing].word, activeKnownForms)) && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    autoFocus
-                    onClick={
-                      isKnownWord(words[editing].word, activeKnownForms)
-                        ? unmarkKnown
-                        : markKnown
-                    }
-                  >
-                    {isKnownWord(words[editing].word, activeKnownForms)
-                      ? "My class doesn't know this"
-                      : "My class knows this"}
-                  </button>
-                )}
-                <button type="button" className="ghost" onClick={markAsName}>
-                  {words[editing].name ? "Not a name" : "This is a name"}
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  saveEdit();
-                }}
-              >
-                <input
-                  aria-label={`Correct word ${editing + 1}`}
-                  value={editText}
-                  onChange={(e) => setEditText(e.target.value)}
-                />
-                <button type="submit" className="ghost">
-                  Save
-                </button>
-              </form>
-              <p className="word-edit-hint">
-                Did we mishear you? Fix the text here. Your recording stays the same.
-              </p>
-              <p className="links">
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => {
-                    setEditing(null);
-                    setEditText("");
-                    void startRecording();
-                  }}
-                >
-                  Said it differently? Record again
-                </button>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => {
-                    setEditing(null);
-                    setEditText("");
-                  }}
-                >
-                  Cancel
-                </button>
-              </p>
-            </div>
-          )}
-
-          {allClear ? (
-            <div className="clear-block">
+          <div className="under-board">
+            {allClear ? (
               <p className="count">Nice and clear!</p>
-              {level === 1 && (
-                <p className="small">
-                  Try a harder one: {TEST_SENTENCES[0].sentence}
-                </p>
-              )}
-            </div>
-          ) : (
-            lostIndices.length > 0 && (
-              <p className="count">{missingLine(level, lostIndices.length)}</p>
-            )
-          )}
-          {returnedIndices.length > 0 && (
-            <p className="small">
-              Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
-            </p>
-          )}
-          {!savedId && knownWords.length > 0 && (
-            <p className="small">
-              Your class knows:{" "}
-              {knownWords.map((w, i) => (
-                <Fragment key={`${w}-${i}`}>
-                  {i > 0 ? ", " : ""}
-                  <button
-                    type="button"
-                    className="link-btn"
-                    aria-label={`Undo: your class knows ${w}`}
-                    onClick={() => undoKnown(w)}
-                  >
-                    {w} (undo)
-                  </button>
-                </Fragment>
-              ))}
-            </p>
-          )}
-
-          {error && (
-            <div className="message" role="alert">
-              <p>{error}</p>
-            </div>
-          )}
+            ) : (
+              lostIndices.length > 0 && (
+                <p className="count">{missingLine(level, lostIndices.length)}</p>
+              )
+            )}
+            {returnedIndices.length > 0 && (
+              <p className="small">
+                Back at this level: {returnedIndices.map((i) => words[i].word).join(", ")}
+              </p>
+            )}
+            {!savedId && knownWords.length > 0 && (
+              <p className="small">
+                Your class knows:{" "}
+                {knownWords.map((w, i) => (
+                  <Fragment key={`${w}-${i}`}>
+                    {i > 0 ? ", " : ""}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      aria-label={`Undo: your class knows ${w}`}
+                      onClick={() => undoKnown(w)}
+                    >
+                      {w} (undo)
+                    </button>
+                  </Fragment>
+                ))}
+              </p>
+            )}
+          </div>
 
           <div className="act">
             {needsTap && !playing ? (
@@ -2166,36 +2138,63 @@ export default function Home() {
                   Play again
                 </button>
               )}
-              <button
-                type="button"
-                className="link-btn"
-                aria-expanded={levelsOpen}
-                aria-controls="levels-pop"
-                onClick={() => setLevelsOpen((o) => !o)}
-              >
-                {levelLabel(level)} <span className="chev" aria-hidden="true" />
-              </button>
+              {savedId ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void playFromStart(originalRef.current)}
+                >
+                  Play original
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="link-btn"
+                  aria-haspopup="dialog"
+                  aria-expanded={levelsOpen}
+                  onClick={() => {
+                    setEditing(null);
+                    setLevelsOpen((o) => !o);
+                  }}
+                >
+                  {levelLabel(level)} <span className="chev" aria-hidden="true" />
+                </button>
+              )}
             </p>
-            {levelsOpen && (
-              <div className="popover" id="levels-pop">
-                <p className="label">Hear it as</p>
-                {savedId ? (
-                  <p className="small">Saved examples play at Beginner.</p>
-                ) : (
-                  <div className="levels" role="group" aria-label="Learner level">
-                    {LEVEL_BUTTONS.map((b) => (
-                      <button
-                        key={b.key}
-                        type="button"
-                        className="level"
-                        aria-pressed={level === b.key}
-                        onClick={() => selectLevel(b.key)}
-                      >
-                        {b.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+            {note && <p className="small">{note}</p>}
+            {error && (
+              <div className="message" role="alert">
+                <p>{error}</p>
+              </div>
+            )}
+          </div>
+
+          {!savedId && levelsOpen && (
+            <div className="overlay" onClick={() => setLevelsOpen(false)}>
+              <div
+                className="sheet"
+                role="dialog"
+                aria-label="Learner level"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setLevelsOpen(false);
+                }}
+              >
+                <p className="sheet-title">Hear it as</p>
+                <div className="levels" role="group" aria-label="Learner level">
+                  {LEVEL_BUTTONS.map((b) => (
+                    <button
+                      key={b.key}
+                      type="button"
+                      className="level"
+                      aria-pressed={level === b.key}
+                      autoFocus={level === b.key}
+                      onClick={() => selectLevel(b.key)}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
                 <p className="links">
                   <button
                     type="button"
@@ -2204,167 +2203,229 @@ export default function Home() {
                   >
                     Play original
                   </button>
-                  {!savedId && (
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => void startRecording()}
-                    >
-                      Record again
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setLevelsOpen(false);
+                      void startRecording();
+                    }}
+                  >
+                    Record again
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setLevelsOpen(false)}
+                  >
+                    Close
+                  </button>
                 </p>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {!savedId && editing !== null && words[editing] && (
+            <div
+              className="overlay"
+              onClick={() => {
+                setEditing(null);
+                setEditText("");
+              }}
+            >
+              <div
+                className="sheet"
+                role="dialog"
+                aria-label={`Options for ${words[editing].word}`}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setEditing(null);
+                    setEditText("");
+                  }
+                }}
+              >
+                <p className="sheet-title">
+                  &ldquo;{cleanWord(words[editing].word) || words[editing].word}&rdquo;
+                </p>
+                <div className="sheet-options">
+                  {(lostIndices.includes(editing) ||
+                    isKnownWord(words[editing].word, activeKnownForms)) && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      autoFocus
+                      onClick={
+                        isKnownWord(words[editing].word, activeKnownForms)
+                          ? unmarkKnown
+                          : markKnown
+                      }
+                    >
+                      {isKnownWord(words[editing].word, activeKnownForms)
+                        ? "My class doesn't know this"
+                        : "My class knows this"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost"
+                    autoFocus={
+                      !(
+                        lostIndices.includes(editing) ||
+                        isKnownWord(words[editing].word, activeKnownForms)
+                      )
+                    }
+                    onClick={markAsName}
+                  >
+                    {words[editing].name ? "Not a name" : "This is a name"}
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveEdit();
+                  }}
+                >
+                  <input
+                    aria-label={`Correct word ${editing + 1}`}
+                    value={editText}
+                    onChange={(e) => setEditText(e.target.value)}
+                  />
+                  <button type="submit" className="ghost">
+                    Save
+                  </button>
+                </form>
+                <p className="word-edit-hint">
+                  Did we mishear you? Fix the text here. Your recording stays the same.
+                </p>
+                <p className="links">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setEditing(null);
+                      setEditText("");
+                      void startRecording();
+                    }}
+                  >
+                    Said it differently? Record again
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setEditing(null);
+                      setEditText("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </p>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
       {showFix && (
-        <section className="screen fix">
+        <section className="screen result">
           <p className="eyebrow">
-            {savedId
-              ? `Saved example · Fix it · ${levelLabel(level)}`
-              : `Fix it · ${levelLabel(level)}`}
+            {savedId ? "Saved example · Try saying" : fixState === "own" ? "Your simpler sentence" : "Try saying"}
           </p>
-          <p className="sentence old-sentence">{words.map((w) => w.word).join(" ")}</p>
 
           {fixState === "loading" && (
-            <p className="working-text" aria-live="polite">
-              {fixSlow
-                ? "Still working… Fix it can take a few more seconds on a slow connection."
-                : "Finding simpler words… this can take a few seconds."}
-            </p>
+            <>
+              <div className="board dim">
+                <p className="words">
+                  <span className="word">{sentenceText}</span>
+                </p>
+              </div>
+              <div className="act">
+                <p className="working-text" aria-live="polite">
+                  {fixSlow
+                    ? "Still working… Fix it can take a few more seconds on a slow connection."
+                    : "Finding simpler words…"}
+                </p>
+              </div>
+            </>
           )}
 
           {fixState === "own" && (
             <>
-              <div className="message" role="alert">
-                <p>
-                  {fixMessage ||
-                    "Suggestions are resting. Try your own simpler sentence."}
-                </p>
-              </div>
-              <label htmlFor="own-sentence" className="label">
+              {fixMessage && (
+                <div className="message" role="alert">
+                  <p>{fixMessage}</p>
+                  <p className="links">{exampleLinks()}</p>
+                </div>
+              )}
+              <label htmlFor="own-sentence" className="sr-only">
                 Your simpler sentence
               </label>
               <textarea
                 id="own-sentence"
-                className="own-sentence"
-                rows={2}
+                className="board own-sentence"
+                rows={3}
                 maxLength={500}
+                placeholder="Type a simpler sentence"
                 value={ownText}
                 onChange={(e) => updateOwnText(e.target.value)}
               />
-              <p className="stat" aria-live="polite">
-                {ownTokens.length === 0
-                  ? "Type a simpler sentence to see which words would be lost."
-                  : ownLost.length === 0
-                    ? `Nothing would be lost at ${levelLabel(level)}.`
-                    : `${levelLabel(level)} may miss ${ownLost.length} of these ${ownTokens.length} words: ${ownLost.join(", ")}`}
-              </p>
-              <div className="controls">
+              <div className="under-board">
+                <p className="small" aria-live="polite">
+                  {ownTokens.length === 0
+                    ? "Type a simpler sentence to see which words would be lost."
+                    : ownLost.length === 0
+                      ? `Nothing would be lost at ${levelLabel(level)}.`
+                      : `${levelLabel(level)} may miss ${ownLost.length} of these ${ownTokens.length} words: ${ownLost.join(", ")}`}
+                </p>
+              </div>
+              <div className="act">
                 <button
                   type="button"
                   className="primary"
                   disabled={ownTokens.length === 0}
                   onClick={startOwnRecording}
                 >
-                  Now say it yourself
+                  Say it yourself
                 </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => void runFixIt()}
-                >
-                  Try Fix it again
-                </button>
-                <button type="button" className="ghost" onClick={() => clearFix()}>
-                  Back
-                </button>
-              </div>
-              <p className="small">Or try a saved example:</p>
-              <div className="controls">
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => void openSavedExample("stomach")}
-                >
-                  Stomach ache example
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => void openSavedExample("scissors")}
-                >
-                  Scissors example
-                </button>
+                <p className="links">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void runFixIt()}
+                  >
+                    {fixMessage ? "Try Fix it again" : "Get a suggestion"}
+                  </button>
+                  <button type="button" className="link-btn" onClick={() => clearFix()}>
+                    Back
+                  </button>
+                </p>
               </div>
             </>
           )}
 
           {fixState === "done" && currentOption && (
             <>
-              <p className="label">Try saying</p>
-              <p className="suggestion">{capFirst(currentOption.suggestion)}</p>
-              <p className="stat">
-                {lostIndices.length} hard {lostIndices.length === 1 ? "word" : "words"} →{" "}
-                {currentOption.lost.length} {currentOption.lost.length === 1 ? "word" : "words"} at{" "}
-                {levelLabel(level)}
-              </p>
-              {fixResult?.message && <p className="small">{fixResult.message}</p>}
-              {onlyObjects && <p>Your sentence is already good. Just show these.</p>}
-              {currentOption.hints.length > 0 && (
-                <div className="hints-block">
-                  <p className="label">Show or do</p>
-                  <ul className="hints">
-                    {currentOption.hints.map((h, i) => (
-                      <li key={`${h.word}-${i}`}>
-                        <strong>{h.word}</strong>: {capFirst(h.hint)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {currentOption.lost.length > 0 && currentOption.hints.length === 0 && (
-                <p className="small">
-                  Still hard at this level: {currentOption.lost.map((l) => l.word).join(", ")}.
+              <div className="board">
+                <p className="words flow">
+                  {boardSentence(capFirst(currentOption.suggestion), currentOption.hints)}
                 </p>
-              )}
-              {fixedNote && <p className="small">{fixedNote}</p>}
-              {fixedError && (
-                <div className="message" role="alert">
-                  <p>{fixedError}</p>
-                  <p>
-                    {fixedCanRetry && (
-                      <>
-                        <button
-                          type="button"
-                          className="link-btn"
-                          onClick={retryFixed}
-                        >
-                          Try again with this recording
-                        </button>{" "}
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => void openSavedExample("stomach")}
-                    >
-                      Try the stomach ache example
-                    </button>{" "}
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => void openSavedExample("scissors")}
-                    >
-                      Try the scissors example
-                    </button>
+              </div>
+              <div className="under-board">
+                <p className="count">
+                  {currentOption.lost.length === 0
+                    ? "Nice and clear!"
+                    : missingLine(level, currentOption.lost.length)}
+                </p>
+                {onlyObjects && <p className="small">Your sentence is already good. Just show these.</p>}
+                {fixResult?.message && <p className="small">{fixResult.message}</p>}
+                {currentOption.lost.length > 0 && currentOption.hints.length === 0 && (
+                  <p className="small">
+                    Still hard at this level: {currentOption.lost.map((l) => l.word).join(", ")}.
                   </p>
-                </div>
-              )}
-              <div className="controls">
+                )}
+              </div>
+              <div className="act">
                 {savedId ? (
                   <button
                     type="button"
@@ -2376,31 +2437,59 @@ export default function Home() {
                   >
                     Hear the new version
                   </button>
+                ) : fixedError && fixedCanRetry ? (
+                  <button type="button" className="primary" onClick={retryFixed}>
+                    Try again with this recording
+                  </button>
                 ) : (
                   <button
                     type="button"
                     className="primary"
                     onClick={() => void startFixedRecording()}
                   >
-                    Now say it yourself
+                    Say it yourself
                   </button>
                 )}
-                {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      stopPlayback();
-                      clearFixedRecording();
-                      setFixOptionIndex((i) => i + 1);
-                    }}
-                  >
-                    Another version
+                <p className="links">
+                  {fixOptionIndex < (fixResult?.alternatives?.length ?? 0) && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        stopPlayback();
+                        clearFixedRecording();
+                        setFixOptionIndex((i) => i + 1);
+                      }}
+                    >
+                      Another idea
+                    </button>
+                  )}
+                  {!savedId && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        stopPlayback();
+                        setFixMessage("");
+                        setOwnText("");
+                        setOwnLost([]);
+                        setFixState("own");
+                      }}
+                    >
+                      Write my own
+                    </button>
+                  )}
+                  <button type="button" className="link-btn" onClick={() => clearFix()}>
+                    Back
                   </button>
+                </p>
+                {fixedNote && <p className="small">{fixedNote}</p>}
+                {fixedError && (
+                  <div className="message" role="alert">
+                    <p>{fixedError}</p>
+                    <p className="links">{exampleLinks()}</p>
+                  </div>
                 )}
-                <button type="button" className="ghost" onClick={() => clearFix()}>
-                  Back
-                </button>
               </div>
             </>
           )}
@@ -2408,15 +2497,27 @@ export default function Home() {
       )}
 
       {showCompare && (
-        <section className="screen compare">
-          <p className="eyebrow">
-            {savedId
-              ? `Saved example · Compare · ${levelLabel(level)}`
-              : `Compare · ${levelLabel(level)}`}
+        <section className="screen result compare">
+          {savedId && <p className="eyebrow">Saved example</p>}
+          <p className="drop">
+            <span className="sr-only">Words a {levelLabel(level).toLowerCase()} may miss: </span>
+            {lostIndices.length} {lostIndices.length === 1 ? "word" : "words"} to{" "}
+            {fixedLostIndices.length}
           </p>
-          <div className="compare-block">
-            <div className="compare-part before-part">
-              <p className="label">Before</p>
+          <p className="lead">
+            {compareLine(
+              lostIndices.length,
+              fixedLostIndices.length,
+              fixedLostIndices.map((i) => fixedWords[i].word),
+              allShown,
+              currentOption?.hints ?? [],
+            )}
+          </p>
+          <div className="compare-grid">
+            <div className="compare-card before-card">
+              <p className="card-label">
+                Before <span>· {lostIndices.length} missed</span>
+              </p>
               <p className={`sentence before-sentence${compareSharp ? " sharp" : ""}`}>
                 {words.map((w, i) => {
                   const cls = ["word", "fixed-word"];
@@ -2429,8 +2530,10 @@ export default function Home() {
                 })}
               </p>
             </div>
-            <div className="compare-part after-part">
-              <p className="label">Now</p>
+            <div className="board compare-card after-card">
+              <p className="card-label">
+                Now <span>· {fixedLostIndices.length} missed</span>
+              </p>
               <p className="sentence after-sentence">
                 {fixedWords.map((w, i) => {
                   const cls = ["word", "fixed-word"];
@@ -2445,101 +2548,72 @@ export default function Home() {
               </p>
             </div>
           </div>
-          <p className="result-line">
-            {compareLine(
-              lostIndices.length,
-              fixedLostIndices.length,
-              fixedLostIndices.map((i) => fixedWords[i].word),
-              allShown,
-              currentOption?.hints ?? [],
+          <div className="act">
+            {fixedError && fixedCanRetry ? (
+              <button type="button" className="primary" onClick={retryFixed}>
+                Try again with this recording
+              </button>
+            ) : clipOk ? (
+              <ShareClip
+                primary
+                beforeBufferRef={levelBufferRef}
+                beforeWords={words}
+                beforeLost={lostIndices}
+                afterBufferRef={fixedLevelBufferRef}
+                afterWords={fixedWords}
+                afterLost={fixedLostIndices}
+                suggestion={currentOption?.suggestion ?? ""}
+                levelName={levelLabel(level)}
+                ensureCtx={ensureCtx}
+              />
+            ) : (
+              <button type="button" className="primary" onClick={() => void playBoth()}>
+                Play both
+              </button>
             )}
-          </p>
-          {fixedNote && <p className="small">{fixedNote}</p>}
-          {fixedError && (
-            <div className="message" role="alert">
-              <p>{fixedError}</p>
-              {fixedCanRetry && (
-                <p>
+            <p className="links">
+              {clipOk && (
+                <button type="button" className="link-btn" onClick={() => void playBoth()}>
+                  {playingKind === "main"
+                    ? "Playing the first sentence…"
+                    : playingKind === "fixed"
+                      ? "Playing the new sentence…"
+                      : "Play both"}
+                </button>
+              )}
+              {savedId ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void openSavedExample(nextSavedExample())}
+                >
+                  Another example
+                </button>
+              ) : (
+                <>
                   <button
                     type="button"
                     className="link-btn"
-                    onClick={retryFixed}
+                    onClick={() => void startFixedRecording()}
                   >
-                    Try again with this recording
+                    Say it again
                   </button>
-                </p>
+                  <button type="button" className="link-btn" onClick={() => clearFix()}>
+                    Change level
+                  </button>
+                </>
               )}
-            </div>
-          )}
-          {error && (
-            <div className="message" role="alert">
-              <p>{error}</p>
-            </div>
-          )}
-          <div className="controls">
-            <button type="button" className="primary" onClick={() => void playBoth()}>
-              {playingKind === "main"
-                ? "Playing first sentence…"
-                : playingKind === "fixed"
-                  ? "Playing new sentence…"
-                  : "Hear both"}
-            </button>
-            <ShareClip
-              beforeBufferRef={levelBufferRef}
-              beforeWords={words}
-              beforeLost={lostIndices}
-              afterBufferRef={fixedLevelBufferRef}
-              afterWords={fixedWords}
-              afterLost={fixedLostIndices}
-              suggestion={currentOption?.suggestion ?? ""}
-              levelName={levelLabel(level)}
-              ensureCtx={ensureCtx}
-            />
-            {savedId ? (
-              <>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => void openSavedExample(nextSavedExample())}
-                >
-                  {nextSavedExample() === "scissors"
-                    ? "Try the scissors example"
-                    : "Try the stomach ache example"}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    journeyCountedRef.current = false;
-                    void startRecording();
-                  }}
-                >
-                  Record your own
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => void startFixedRecording()}
-                >
-                  Say it again
-                </button>
-                <button type="button" className="ghost" onClick={() => clearFix()}>
-                  Change level
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    journeyCountedRef.current = false;
-                    void startRecording();
-                  }}
-                >
-                  Start over
-                </button>
-              </>
+            </p>
+            {fixedNote && <p className="small">{fixedNote}</p>}
+            {fixedError && (
+              <div className="message" role="alert">
+                <p>{fixedError}</p>
+              </div>
+            )}
+            {error && (
+              <div className="message" role="alert">
+                <p>{error}</p>
+              </div>
             )}
           </div>
         </section>

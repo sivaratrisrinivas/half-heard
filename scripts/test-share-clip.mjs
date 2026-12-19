@@ -360,9 +360,9 @@ try {
   await page.waitForTimeout(700);
 
   async function goToCompareFromHear() {
-    await page.getByRole("button", { name: "Fix it" }).click({ timeout: 60000 });
+    await page.getByRole("button", { name: "Make it simpler" }).click({ timeout: 60000 });
     await page.getByRole("button", { name: "Hear the new version" }).click({ timeout: 15000 });
-    await page.getByRole("button", { name: "Hear both" }).waitFor({ timeout: 15000 });
+    await page.getByRole("button", { name: "Play both" }).waitFor({ timeout: 15000 });
   }
 
   async function makeAndDownload(label) {
@@ -384,9 +384,9 @@ try {
     return { file, suggested };
   }
 
-  // --- Saved example 1: stomach ache
+  // --- Saved example 1: scissors ("Hear an example" opens it first)
   await page.getByRole("button", { name: "Hear an example" }).click();
-  await page.getByRole("button", { name: "Fix it" }).waitFor({ timeout: 60000 });
+  await page.getByRole("button", { name: "Make it simpler" }).waitFor({ timeout: 60000 });
   await goToCompareFromHear();
 
   // Cancel test first: start making, cancel, Compare must stay safe.
@@ -398,20 +398,20 @@ try {
   await page.getByRole("button", { name: "Make the clip" }).waitFor({ timeout: 5000 });
   ok(
     "cancel returns to the panel and keeps Compare on screen",
-    await page.getByRole("button", { name: "Hear both" }).isVisible(),
+    await page.getByRole("button", { name: "Play both" }).isVisible(),
   );
   await page.getByRole("button", { name: "Not now" }).click();
 
-  const stomach = await makeAndDownload("stomach");
-  console.log(`  info stomach file: ${stomach.suggested}`);
-  await page.getByRole("button", { name: "Back" }).click();
-
-  // --- Saved example 2: scissors
-  await page.getByRole("button", { name: "Try the scissors example" }).click();
-  await page.getByRole("button", { name: "Fix it" }).waitFor({ timeout: 60000 });
-  await goToCompareFromHear();
   const scissors = await makeAndDownload("scissors");
   console.log(`  info scissors file: ${scissors.suggested}`);
+  await page.getByRole("button", { name: "Back" }).click();
+
+  // --- Saved example 2: stomach ache (Compare's "Another example")
+  await page.getByRole("button", { name: "Another example" }).click();
+  await page.getByRole("button", { name: "Make it simpler" }).waitFor({ timeout: 60000 });
+  await goToCompareFromHear();
+  const stomach = await makeAndDownload("stomach");
+  console.log(`  info stomach file: ${stomach.suggested}`);
 
   // --- File checks
   const cases = [
