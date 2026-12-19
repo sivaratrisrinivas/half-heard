@@ -471,7 +471,7 @@ a {
 }
 
 .timer {
-  margin: 0;
+  margin: 0 0 1.25rem;
   font-size: 1.1rem;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
@@ -503,7 +503,7 @@ a {
 }
 
 .quiet-note {
-  margin: 0;
+  margin: -0.75rem 0 1.25rem;
   font-size: 1.05rem;
   font-weight: 700;
 }
@@ -522,9 +522,18 @@ a {
   flex-wrap: wrap;
   justify-content: center;
   align-items: baseline;
-  gap: 0.05em 0.26em;
+  gap: 2px 0;
   width: 100%;
   margin: 0;
+}
+
+/* Same word spacing on every sentence. The spaces between words stay in the
+   text (screen readers and copy need them) but take no width; each word
+   carries the gap itself, in its own size, so big and small sentences, and
+   tappable and plain ones, all space their words alike. */
+.words,
+.sentence {
+  font-size: 0;
 }
 
 .word {
@@ -536,6 +545,7 @@ a {
   font-size: clamp(1.75rem, 7.4vw, 3.25rem);
   line-height: 1.25;
   padding: 0.04em 0.1em;
+  margin: 0 0.05em;
   border-radius: 0.2em;
   transition: filter 200ms ease;
 }
@@ -723,8 +733,6 @@ button.word:hover {
 
 .sentence {
   margin: 0;
-  max-width: 24ch;
-  font-size: clamp(1.5rem, 5vw, 2.5rem);
   line-height: 1.3;
   font-weight: 700;
   text-wrap: balance;
@@ -798,7 +806,7 @@ button.word:hover {
 }
 
 .sentence .word {
-  padding: 0.02em 0;
+  padding-block: 0.02em;
 }
 
 .before-sentence .word {
@@ -944,14 +952,14 @@ button.word:hover {
   grid-area: act;
 }
 
-/* Result layout: content starts at the top and grows downward, so
-   messages and open menus never move the panel or the main button. */
+/* Result layout: centred in the screen when shorter than it ("safe" keeps
+   the top reachable when taller). Levels and word options open over the
+   page, so they never move the panel or the main button. */
 
 .result {
   max-width: 56rem;
   margin: 0 auto;
-  justify-content: flex-start;
-  padding-top: clamp(1rem, 5vh, 3rem);
+  justify-content: safe center;
 }
 
 .result > .board {
@@ -984,14 +992,14 @@ button.word:hover {
 
 .words.flow .word {
   display: inline;
-  padding: 0;
+  line-height: 1.3;
 }
 
 /* Hint right beside the word it belongs to. */
 .hint-chip {
   display: inline-block;
   vertical-align: middle;
-  margin: 0 0.15rem 0.2rem;
+  margin: 0 0.4rem 0.2rem;
   padding: 0.3rem 0.75rem;
   border-radius: 9999px;
   background: rgba(245, 242, 230, 0.14);
@@ -1004,6 +1012,7 @@ button.word:hover {
 /* The teacher's own sentence: the board becomes a text box. */
 textarea.board.own-sentence {
   max-width: none;
+  color: var(--ink);
   border: 0;
   resize: vertical;
   font-size: clamp(1.6rem, 6.4vw, 2.75rem);
@@ -1013,8 +1022,40 @@ textarea.board.own-sentence {
 }
 
 textarea.board.own-sentence::placeholder {
-  color: var(--chalk-soft);
-  opacity: 0.8;
+  color: #6b6b6b;
+  opacity: 1;
+}
+
+/* Loading after recording: soft lines where the sentence will appear. */
+.pending-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.4rem 0;
+}
+
+.pending-lines span {
+  display: block;
+  height: clamp(1.6rem, 6.4vw, 2.6rem);
+  border-radius: 9999px;
+  background: var(--chalk);
+  opacity: 0.16;
+  animation: pending-pulse 1.8s var(--ease) infinite;
+}
+
+.pending-lines span:nth-child(1) { width: 88%; }
+.pending-lines span:nth-child(2) { width: 72%; animation-delay: 0.2s; }
+.pending-lines span:nth-child(3) { width: 46%; animation-delay: 0.4s; }
+
+@keyframes pending-pulse {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.28;
+  }
 }
 
 /* Sound movement while recording. */
@@ -1056,11 +1097,13 @@ textarea.board.own-sentence::placeholder {
 
 .drop {
   margin: 0;
+  max-width: 14ch;
   font-family: var(--serif);
   font-weight: 500;
-  font-size: clamp(3.25rem, 15vw, 6rem);
-  line-height: 1;
+  font-size: clamp(2.6rem, 11vw, 4.75rem);
+  line-height: 1.02;
   letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 
 .compare .lead {
@@ -1172,7 +1215,6 @@ textarea.board.own-sentence::placeholder {
 
   .result {
     gap: 1.25rem;
-    padding: 1.5rem 0;
   }
 
   .suggestion {

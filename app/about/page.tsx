@@ -57,8 +57,8 @@ export default function About() {
         <p>
           Your recording goes to our server and to ElevenLabs (Scribe) to be
           turned into text. Audio lives in server memory for one request only,
-          is never written to disk by us, and is never logged. Fix it sends only
-          the text of your sentence to Fireworks to suggest simpler words.
+          is never written to disk by us, and is never logged. When you ask for a
+          simpler sentence, only the text of your sentence goes to Fireworks.
         </p>
         <p>
           To limit use, we keep a scrambled visitor code made from your IP
@@ -67,8 +67,8 @@ export default function About() {
         </p>
         <p>
           Words you mark &ldquo;My class knows this&rdquo; are remembered in
-          this browser only (local storage). They are sent to our server with a
-          Fix it request so suggestions skip them, and nowhere else.
+          this browser only (local storage). They are sent to our server when you
+          ask for a simpler sentence, so suggestions skip them, and nowhere else.
         </p>
 
         <h2>Credits</h2>

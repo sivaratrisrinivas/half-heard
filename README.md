@@ -9,18 +9,18 @@ I couldn't find a tool that does this for what you say out loud.
 **Live:** https://half-heard.vercel.app
 
 <p align="center">
-  <img width="700" alt="Half Heard compare screen with lost words blurred" src="docs/screenshots/laptop-04-example-compare.png">
+  <img width="700" alt="Half Heard Compare screen: From 4 missed words to 1, with the before sentence's lost words blurred beside the simpler sentence" src="docs/screenshots/redesign/laptop-05-compare-saved.png">
 </p>
 
 ## What it does
 
-1. Press **Record** and say one instruction, up to 15 seconds.
-2. The sentence appears as text. Press **Beginner** (or Elementary, Intermediate) to hear your own recording with the words above that level muffled and blurred on screen in time with the audio. Switching level is instant and makes no API call.
-3. Press **Fix it** for a simpler sentence. The model suggests; the word list decides. A hard word that must stay comes with a classroom hint.
-4. Record the simpler sentence in your own voice and compare before and after. The words muffled are the ones you actually said.
+1. Press **Record** and say one instruction, up to 15 seconds. Then press **Stop**.
+2. Your recording plays back by itself as a beginner may hear it: your own voice, with the words above that level muffled and blurred on screen in time with the audio. The page says how many words a beginner may miss. The small **Beginner** link opens Elementary and Intermediate; switching level is instant and makes no API call. Tap a word to mark it as a name, say "My class knows this", or correct it.
+3. Press **Make it simpler** for a simpler sentence. The model suggests; the word list decides. A hard word that must stay comes with a classroom hint beside it. **Another idea** and **Write my own** are there if you want something else. If no simpler sentence comes back, the page says so and offers **Try again** or writing your own.
+4. Press **Say it yourself**, record the simpler sentence in your own voice, and see **Compare**: "From 4 missed words to 1", using the real numbers, with Before and Now side by side. The words muffled are the ones you actually said.
 5. **Share clip** exports a ~20-second before-and-after MP4 (1080x1920) in the browser.
 
-Two saved examples ("Hear an example": stomach ache, scissors) are pre-recorded and pre-muffled at Beginner. They need no microphone and no API calls, and they are the backup when a live service is resting.
+Two saved examples are pre-recorded and pre-muffled at Beginner: **Hear an example** opens the scissors sentence, and **Another example** on its Compare screen opens stomach ache. They need no microphone and no API calls, and they are the backup when a live service is resting.
 
 ## How Nexus was used
 
@@ -49,13 +49,13 @@ flowchart LR
 - **Word timings:** Scribe returns word-level timestamps. Each lost word's window is its Scribe start/end plus 30 ms on each side, clamped to its neighbours.
 - **Word levels:** each word is checked against the bundled CEFR-J Vocabulary Profile 1.5 (written form, base forms, lowest level wins; missing = lost). Names and numbers are never lost; a short allow-list covers five modern words (laptop, app, website, online, wifi). The teacher can tap a word to mark "This is a name" or "My class knows this".
 - **Muffle and blur:** in the browser with Web Audio — 8th-order Butterworth low-pass at 350 Hz, 40 ms fades, loudness matched. Lost words blur on screen in time with the audio.
-- **Fix it:** Fireworks writes simpler versions, code checks every word against the chosen level, retries up to 2 rounds, and adds a hint when a hard word must stay. It never shows a fix as clear if the code check failed.
+- **Make it simpler:** Fireworks writes simpler versions, code checks every word against the chosen level, retries up to 2 rounds, and adds a hint when a hard word must stay. It never shows a fix as clear if the code check failed.
 
 ### What runs on Fireworks and what runs on ElevenLabs
 
 | Service | What it does | Notes |
 |---|---|---|
-| **Fireworks** (`auto`, open models only) | Fix it: simpler sentence suggestions and the meaning check | Key stays on the server. Model name is logged per request; `auto` answered mostly as `deepseek-v4p1-flash-1214-ultrafast` and some `glm-5p3-flash` |
+| **Fireworks** (`auto`, open models only) | Make it simpler: simpler sentence suggestions and the meaning check | Key stays on the server. Model name is logged per request; `auto` answered mostly as `deepseek-v4p1-flash-1214-ultrafast` and some `glm-5p3-flash` |
 | **ElevenLabs Scribe** (`scribe_v3`) | Speech to text and word timings, plus the low-credit check | The only speech-to-text call, kept in one file `app/api/transcribe/route.ts` so it is easy to swap. Costs 330 credits per minute |
 | **Your browser** | Recording, muffle, blur, level switching, share clip export | No voice cloning, no server audio storage |
 
@@ -65,14 +65,14 @@ flowchart LR
 - **Single words only.** Half Heard can miss phrases like "go ahead" or "hand in", where each word is easy on its own. Phrases are not being added.
 - **iPhone Safari is untested on a real device.** Android Chrome passed by hand; clear iPhone audio bugs were fixed in code, but no real iPhone test has been done.
 - **Not built:** dog mode, phrases, accounts, history, other languages, voice cloning.
-- **Limits:** 15-second recordings, 2 live sessions per browser, 12 transcriptions and 16 Fix it requests an hour per visitor, 60 of each a day across the site.
+- **Limits:** 15-second recordings, 2 live sessions per browser, 12 transcriptions and 16 simpler-sentence requests an hour per visitor, 60 of each a day across the site.
 - **Saved examples** are the backup if live calls fail or credits run low. After the free Nexus pass (ends 22 Dec 2026), Fireworks access is unconfirmed; the saved examples use no API calls.
 - Hu and Nation (2000) was a reading study and Van Zeeland and Schmitt (2013) a listening study using informal stories; neither gives a 95% rule for classrooms.
 
 ### Privacy
 
 - Your recording goes to our server and to ElevenLabs (Scribe) to be turned into text. Audio lives in server memory for one request only, is never written to disk by us, and is never logged. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026).
-- Fix it sends your sentence to Fireworks, along with the chosen level, any words you marked as names, and your "My class knows this" words.
+- Make it simpler sends your sentence to Fireworks, along with the chosen level, any words you marked as names, and your "My class knows this" words.
 - To limit use, we keep a scrambled visitor code made from your IP address for at most 1 hour; it doesn't show your IP address and is deleted automatically. Recordings and sentences are never stored in Redis.
 - Words you mark "My class knows this" stay in this browser only (localStorage).
 - The share clip is made in the browser; nothing is uploaded or stored.
@@ -96,12 +96,12 @@ Environment variables (never commit keys; on Vercel they live in project environ
 | Variable | Needed for |
 |---|---|
 | `ELEVENLABS_API_KEY` | Speech to text (Scribe) and the low-credit check |
-| `FIREWORKS_API_KEY` | Fix it |
+| `FIREWORKS_API_KEY` | Make it simpler |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Shared Redis counters (Upstash on Vercel Marketplace) |
 | `VISITOR_HASH_SECRET` | HMAC for the scrambled visitor code (no built-in default) |
 | `TRANSCRIBE_HOURLY`, `FIX_HOURLY`, `TRANSCRIBE_DAILY`, `FIX_DAILY`, `CREDIT_FLOOR` | Optional overrides; defaults 12, 16, 60, 60, 500 |
 
-If the visitor secret or KV settings are missing, or Redis is unreachable, the site still works using per-server-copy memory limits. To test the own-sentence path locally with Fix it switched off: `FIX_DAILY=0 npm run dev`.
+If the visitor secret or KV settings are missing, or Redis is unreachable, the site still works using per-server-copy memory limits. To test the write-your-own path locally with simpler sentences switched off: `FIX_DAILY=0 npm run dev`.
 
 Checks:
 
@@ -114,6 +114,8 @@ node scripts/test-no-storage.mjs
 node scripts/test-limits.mjs
 node scripts/test-redis.mjs       # uses real Redis from .env.local, deletes its test keys
 node scripts/test-share-clip.mjs  # needs Playwright's Chromium and ffmpeg/ffprobe
+# real-browser screens (fake mic, mocked services, text contrast on every screen):
+npx next start -p 3123 & BASE=http://localhost:3123 node scripts/test-ui-journeys.mjs
 ```
 
 ## Credits

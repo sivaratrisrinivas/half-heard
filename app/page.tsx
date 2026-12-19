@@ -29,6 +29,7 @@ import {
   resetLiveSessions,
 } from "../lib/sessions.mjs";
 import ShareClip, { canMakeClip } from "./share-clip";
+import { dropLine } from "../lib/drop-line.mjs";
 
 const MAX_SECONDS = 15;
 const MIN_SECONDS = 0.8;
@@ -90,6 +91,8 @@ function compareLine(
   const tail = showing ? `, and ${hintAction(hints, now)}.` : ".";
   return `Only ${list} ${now === 1 ? "is" : "are"} left${tail}`;
 }
+
+const NO_SIMPLER = "We couldn't find a simpler sentence right now. Try again, or write your own.";
 
 const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
@@ -1226,10 +1229,12 @@ export default function Home() {
         // Fix it failed or is capped: keep the teacher's result on screen
         // and let them write their own simpler sentence.
         setFixState("own");
+        // A sentence that is too long is the teacher's to fix; anything
+        // else (service down, capped, timed out) gets one plain message.
         setFixMessage(
-          typeof json.error === "string" && json.error
+          res.status === 400 && typeof json.error === "string" && json.error
             ? json.error
-            : "Suggestions are resting. Try your own simpler sentence.",
+            : NO_SIMPLER,
         );
         setOwnText("");
         setOwnLost([]);
@@ -1242,11 +1247,9 @@ export default function Home() {
       if (token !== fixTokenRef.current) return;
       setFixState("own");
       setFixMessage(
-        isAbortError(err)
-          ? "Fix it is taking longer than usual. Try again, or write your own simpler sentence."
-          : typeof navigator !== "undefined" && navigator.onLine === false
-            ? "No internet connection. Check your connection and try again, or write your own simpler sentence."
-            : "Fix it isn't responding right now. Try again, or write your own simpler sentence.",
+        typeof navigator !== "undefined" && navigator.onLine === false && !isAbortError(err)
+          ? "No internet connection. Check your connection and try again, or write your own simpler sentence."
+          : NO_SIMPLER,
       );
       setOwnText("");
       setOwnLost([]);
@@ -2006,6 +2009,13 @@ export default function Home() {
 
       {step === "working" && (
         <section className="screen result">
+          <div className="board pending" aria-hidden="true">
+            <div className="pending-lines">
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
           <div className="act">
             <p className="working-text" aria-live="polite">
               {exampleLoading
@@ -2343,7 +2353,7 @@ export default function Home() {
               <div className="act">
                 <p className="working-text" aria-live="polite">
                   {fixSlow
-                    ? "Still working… Fix it can take a few more seconds on a slow connection."
+                    ? "Still working… this can take a few more seconds on a slow connection."
                     : "Finding simpler words…"}
                 </p>
               </div>
@@ -2355,7 +2365,6 @@ export default function Home() {
               {fixMessage && (
                 <div className="message" role="alert">
                   <p>{fixMessage}</p>
-                  <p className="links">{exampleLinks()}</p>
                 </div>
               )}
               <label htmlFor="own-sentence" className="sr-only">
@@ -2394,7 +2403,7 @@ export default function Home() {
                     className="link-btn"
                     onClick={() => void runFixIt()}
                   >
-                    {fixMessage ? "Try Fix it again" : "Get a suggestion"}
+                    {fixMessage ? "Try again" : "Get a suggestion"}
                   </button>
                   <button type="button" className="link-btn" onClick={() => clearFix()}>
                     Back
@@ -2500,9 +2509,8 @@ export default function Home() {
         <section className="screen result compare">
           {savedId && <p className="eyebrow">Saved example</p>}
           <p className="drop">
-            <span className="sr-only">Words a {levelLabel(level).toLowerCase()} may miss: </span>
-            {lostIndices.length} {lostIndices.length === 1 ? "word" : "words"} to{" "}
-            {fixedLostIndices.length}
+            <span className="sr-only">{levelLabel(level)}: </span>
+            {dropLine(lostIndices.length, fixedLostIndices.length)}
           </p>
           <p className="lead">
             {compareLine(
