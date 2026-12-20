@@ -386,6 +386,358 @@ type Ui = "button" | "panel" | "making" | "ready" | "error";
 
 type ClipTimeline = { beats: ClipBeat[]; total: number };
 
+// Why one recording attempt stopped without a usable clip.
+type ClipFailure =
+  | "hidden" // the tab was hidden: frames stop, so we stop and say why
+  | "audio-stalled" // the sound clock stopped (suspended, interrupted, stalled)
+  | "audio-drift" // the sound clock ran ahead of or behind real time
+  | "clock-not-steady" // after a resume the sound clock never settled
+  | "audio-locked" // sound never started
+  | "no-mime"
+  | "cancelled"
+  | "failed";
+
+class ClipError extends Error {
+  reason: ClipFailure;
+  constructor(reason: ClipFailure) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+export const CLIP_MESSAGES = {
+  failedTwice: "The clip didn't come out right. Keep this tab open and try again.",
+  hidden:
+    "The clip stopped because this tab was hidden. Keep this tab open and on screen, then try again.",
+  checkSound: "Please check the sound before you share.",
+};
+
+// The audio clock may stand still this long before the attempt is stopped.
+const STALL_MS = 1000;
+// The audio clock and real time may drift apart this much while recording.
+// More than this and the file's length can't stay within 1 s of the plan
+// (after a resume the clock can race ahead for a second or two while it warms
+// up). Smaller drift is normal on a busy machine; the finished file is
+// checked either way.
+const MAX_DRIFT_S = 0.9;
+
+// Wait until the audio clock keeps pace with real time over half a second,
+// for up to 3 s. A freshly resumed clock can stand still or run fast first.
+async function steadyClock(audio: AudioContext, ms = 3000): Promise<boolean> {
+  const samples: { a: number; w: number }[] = [];
+  const start = performance.now();
+  while (performance.now() - start < ms) {
+    samples.push({ a: audio.currentTime, w: performance.now() });
+    const first = samples.find((x) => samples[samples.length - 1].w - x.w <= 500);
+    const last = samples[samples.length - 1];
+    if (first && last.w - samples[0].w >= 500) {
+      const wall = (last.w - first.w) / 1000;
+      const ratio = (last.a - first.a) / wall;
+      if (wall >= 0.45 && ratio > 0.9 && ratio < 1.1 && audio.state === "running") return true;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
+// Loudest 100 ms of each spoken part must reach this level (about -50 dBFS).
+const MIN_PEAK_RMS = 0.003;
+
+type RecordJob = {
+  audio: AudioContext;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  data: DrawData;
+  timeline: ClipTimeline;
+  beforeBuffer: AudioBuffer;
+  afterBuffer: AudioBuffer;
+  picked: { mime: string; format: "mp4" | "webm" };
+  onProgress: (t: number) => void;
+};
+
+type RecordRun = { promise: Promise<Blob>; abort: (reason: ClipFailure) => void };
+
+// One recording attempt. Everything it starts (sources, tracks, timers,
+// listeners) belongs to this run and is cleaned up only by this run, so a
+// recorder that is still closing can never stop the next attempt's sound.
+// A watchdog stops the attempt if the tab is hidden or the audio clock stops,
+// instead of handing over a frozen or silent clip.
+function recordClip(job: RecordJob): RecordRun {
+  const { audio, canvas, ctx, data, timeline, beforeBuffer, afterBuffer, picked } = job;
+  let failReason: ClipFailure | null = null;
+  let settled = false;
+  let resolveRun: (b: Blob) => void = () => {};
+  let rejectRun: (e: ClipError) => void = () => {};
+  const promise = new Promise<Blob>((res, rej) => {
+    resolveRun = res;
+    rejectRun = rej;
+  });
+
+  const sources: AudioBufferSourceNode[] = [];
+  let raf: number | null = null;
+  let watchdog: ReturnType<typeof setInterval> | null = null;
+  let safety: ReturnType<typeof setTimeout> | null = null;
+  const dest = audio.createMediaStreamDestination();
+  const videoTracks = canvas.captureStream(30).getVideoTracks();
+  const chunks: Blob[] = [];
+  const recorder = new MediaRecorder(
+    new MediaStream([...videoTracks, ...dest.stream.getAudioTracks()]),
+    { mimeType: picked.mime, videoBitsPerSecond: 5_000_000, audioBitsPerSecond: 128_000 },
+  );
+
+  const onVisibility = () => {
+    if (document.hidden) abort("hidden");
+  };
+
+  function cleanup() {
+    if (raf !== null) cancelAnimationFrame(raf);
+    if (watchdog !== null) clearInterval(watchdog);
+    if (safety !== null) clearTimeout(safety);
+    raf = null;
+    watchdog = null;
+    safety = null;
+    document.removeEventListener("visibilitychange", onVisibility);
+    for (const src of sources) {
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    sources.length = 0;
+    videoTracks.forEach((tr) => tr.stop());
+    try {
+      dest.disconnect();
+    } catch {
+      // already disconnected
+    }
+  }
+
+  function settle() {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    if (failReason) rejectRun(new ClipError(failReason));
+    else resolveRun(new Blob(chunks, { type: picked.mime }));
+  }
+
+  function stopRecorder() {
+    if (recorder.state === "inactive") settle();
+    else {
+      try {
+        recorder.stop(); // onstop settles
+      } catch {
+        settle();
+      }
+    }
+  }
+
+  function abort(reason: ClipFailure) {
+    if (settled) return;
+    failReason = failReason ?? reason;
+    stopRecorder();
+  }
+
+  recorder.ondataavailable = (e) => {
+    if (e.data.size > 0) chunks.push(e.data);
+  };
+  recorder.onstop = settle;
+  recorder.onerror = () => abort("failed");
+
+  try {
+    // First frame before recording starts, so the video never opens blank.
+    drawFrame(ctx, 0, data);
+    recorder.start(500);
+    const t0 = audio.currentTime + 0.25;
+    for (const beat of timeline.beats) {
+      if (beat.kind !== "before" && beat.kind !== "after") continue;
+      const src = audio.createBufferSource();
+      src.buffer = beat.kind === "before" ? beforeBuffer : afterBuffer;
+      src.connect(dest);
+      src.start(t0 + beat.start, beat.offset ?? 0, beat.duration);
+      sources.push(src);
+    }
+    // A looping buffer of pure silence keeps the audio track producing
+    // frames through the text beats and the end card, so the exported
+    // file's audio stream runs to the very end.
+    const keepAlive = audio.createBufferSource();
+    keepAlive.buffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+    keepAlive.loop = true;
+    keepAlive.connect(dest);
+    keepAlive.start(t0);
+    keepAlive.stop(t0 + timeline.total + 0.1);
+    sources.push(keepAlive);
+
+    const tick = () => {
+      if (settled) return;
+      const t = audio.currentTime - t0;
+      drawFrame(ctx, Math.max(0, Math.min(timeline.total, t)), data);
+      job.onProgress(Math.max(0, Math.min(timeline.total, t)));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+
+    // The watchdog runs on a timer, not on animation frames, so it still
+    // runs when frames stop. It ends the clip on the audio clock.
+    let lastClock = audio.currentTime;
+    let lastMove = performance.now();
+    const clock0 = audio.currentTime;
+    const wall0 = performance.now();
+    watchdog = setInterval(() => {
+      if (settled) return;
+      if (document.hidden) return abort("hidden");
+      if (audio.state !== "running") return abort("audio-stalled");
+      const now = performance.now();
+      if (audio.currentTime > lastClock + 1e-4) {
+        lastClock = audio.currentTime;
+        lastMove = now;
+      } else if (now - lastMove > STALL_MS) {
+        return abort("audio-stalled");
+      }
+      const drift = audio.currentTime - clock0 - (now - wall0) / 1000;
+      if (Math.abs(drift) > MAX_DRIFT_S) return abort("audio-drift");
+      if (audio.currentTime - t0 >= timeline.total + 0.05) {
+        drawFrame(ctx, timeline.total, data);
+        stopRecorder();
+      }
+    }, 100);
+    document.addEventListener("visibilitychange", onVisibility);
+    // Last resort: the clock never reached the end in time.
+    safety = setTimeout(() => abort("audio-stalled"), (timeline.total + 4) * 1000);
+  } catch {
+    abort("failed");
+  }
+
+  return { promise, abort };
+}
+
+// The sound used for one attempt: the page's own AudioContext on the first
+// try; a fresh one for a retry, if this browser starts one without a tap
+// (otherwise the page's own again). release() closes a fresh one.
+async function clipAudio(
+  attempt: number,
+  ensureCtx: () => AudioContext,
+): Promise<{ audio: AudioContext; release: () => void }> {
+  const wake = async (c: AudioContext) => {
+    if (c.state === "running") return;
+    try {
+      await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 300))]);
+    } catch {
+      // checked by the caller
+    }
+  };
+  if (attempt > 1) {
+    let own: AudioContext | null = null;
+    try {
+      own = new AudioContext();
+      await wake(own);
+    } catch {
+      own = null;
+    }
+    if (own && own.state === "running") {
+      const fresh = own;
+      return { audio: fresh, release: () => void fresh.close().catch(() => {}) };
+    }
+    void own?.close().catch(() => {});
+  }
+  const page = ensureCtx();
+  await wake(page);
+  return { audio: page, release: () => {} };
+}
+
+// Loudest 100 ms RMS of a mono signal between two times.
+function peakRms(pcm: Float32Array, rate: number, from: number, to: number): number {
+  const win = Math.max(1, Math.round(rate * 0.1));
+  const a = Math.max(0, Math.floor(from * rate));
+  const b = Math.min(pcm.length, Math.ceil(to * rate));
+  let best = 0;
+  for (let i = a; i + win <= b; i += Math.round(win / 2)) {
+    let sum = 0;
+    for (let j = i; j < i + win; j++) sum += pcm[j] * pcm[j];
+    best = Math.max(best, Math.sqrt(sum / win));
+  }
+  return best;
+}
+
+// Does the file hold an audio track at all? (MP4: a "soun" handler;
+// WebM: an Opus or Vorbis track.)
+function hasAudioTrack(bytes: Uint8Array, format: "mp4" | "webm"): boolean {
+  const needles = format === "mp4" ? ["soun"] : ["A_OPUS", "A_VORBIS"];
+  const text = new TextDecoder("latin1").decode(bytes);
+  return needles.some((n) => text.includes(n));
+}
+
+function waitFor(el: HTMLMediaElement, events: string[], ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      events.forEach((e) => el.removeEventListener(e, onOk));
+      el.removeEventListener("error", onErr);
+      resolve(ok);
+    };
+    const onOk = () => done(true);
+    const onErr = () => done(false);
+    const timer = setTimeout(() => done(false), ms);
+    events.forEach((e) => el.addEventListener(e, onOk, { once: true }));
+    el.addEventListener("error", onErr, { once: true });
+  });
+}
+
+type ClipCheck =
+  | { ok: true; soundChecked: boolean }
+  | { ok: false; why: string };
+
+// Check the finished clip in the browser before anyone watches or shares it:
+// its length is within 1 s of the plan, its picture is 1080x1920, and its
+// sound decodes and is not silent during the before and after parts. If the
+// browser can't decode its own audio but everything else is right, the clip
+// is still offered, with a note to check the sound.
+async function checkClip(blob: Blob, timeline: ClipTimeline, format: "mp4" | "webm"): Promise<ClipCheck> {
+  const url = URL.createObjectURL(blob);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.preload = "metadata";
+  try {
+    video.src = url;
+    if (!(await waitFor(video, ["loadedmetadata"], 8000))) return { ok: false, why: "unreadable" };
+    let duration = video.duration;
+    if (!Number.isFinite(duration)) {
+      // MediaRecorder files often leave the length out until the end is read.
+      video.currentTime = 1e7;
+      await waitFor(video, ["durationchange", "seeked"], 5000);
+      duration = video.duration;
+    }
+    if (!Number.isFinite(duration) || Math.abs(duration - timeline.total) > 1) {
+      return { ok: false, why: `length ${duration} vs ${timeline.total.toFixed(2)}` };
+    }
+    if (video.videoWidth !== CLIP_W || video.videoHeight !== CLIP_H) {
+      return { ok: false, why: `size ${video.videoWidth}x${video.videoHeight}` };
+    }
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (!hasAudioTrack(bytes, format)) return { ok: false, why: "no audio track" };
+  let decoded: AudioBuffer;
+  try {
+    const rate = 44100;
+    const offline = new OfflineAudioContext(1, rate, rate);
+    decoded = await offline.decodeAudioData(bytes.buffer.slice(0) as ArrayBuffer);
+  } catch {
+    // The browser can't decode its own clip; the length and picture are right.
+    return { ok: true, soundChecked: false };
+  }
+  const pcm = decoded.getChannelData(0);
+  for (const beat of timeline.beats) {
+    if (beat.kind !== "before" && beat.kind !== "after") continue;
+    const level = peakRms(pcm, decoded.sampleRate, beat.start, beat.start + beat.duration);
+    if (level < MIN_PEAK_RMS) return { ok: false, why: `${beat.kind} part silent (${level.toFixed(5)})` };
+  }
+  return { ok: true, soundChecked: true };
+}
+
 export default function ShareClip(props: ShareClipProps) {
   const {
     beforeBufferRef,
@@ -407,15 +759,16 @@ export default function ShareClip(props: ShareClipProps) {
   const [madeSec, setMadeSec] = useState(0);
   const [errMsg, setErrMsg] = useState("");
   const [canShare, setCanShare] = useState(false);
+  const [attempt, setAttempt] = useState(1);
+  const [checking, setChecking] = useState(false);
+  const [soundNote, setSoundNote] = useState(false);
+  // Why each attempt failed, kept on the element for tests and support
+  // (no audio or text from the lesson, only the reason).
+  const [attemptWhy, setAttemptWhy] = useState<string[]>([]);
   const [supported] = useState(clipSupported);
 
   const tokenRef = useRef(0);
-  const rafRef = useRef<number | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
-  const videoTracksRef = useRef<MediaStreamTrack[]>([]);
-  const destRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const runRef = useRef<RecordRun | null>(null);
   const blobRef = useRef<Blob | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -430,58 +783,17 @@ export default function ShareClip(props: ShareClipProps) {
       // Unmount or page change: stop any in-flight recording and discard it.
       // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberate: invalidate any in-flight recording
       tokenRef.current++;
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      try {
-        recorderRef.current?.stop();
-      } catch {
-        // already stopped
-      }
-      for (const s of sourcesRef.current) {
-        try {
-          s.stop();
-        } catch {
-          // already stopped
-        }
-      }
-      sourcesRef.current = [];
-      videoTracksRef.current.forEach((t) => t.stop());
-      videoTracksRef.current = [];
-      try {
-        destRef.current?.disconnect();
-      } catch {
-        // already disconnected
-      }
+      runRef.current?.abort("cancelled");
+      runRef.current = null;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
     };
   }, []);
 
-  function cleanupRecording() {
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    for (const s of sourcesRef.current) {
-      try {
-        s.stop();
-      } catch {
-        // already stopped
-      }
-    }
-    sourcesRef.current = [];
-    videoTracksRef.current.forEach((t) => t.stop());
-    videoTracksRef.current = [];
-    try {
-      destRef.current?.disconnect();
-    } catch {
-      // already disconnected
-    }
-    destRef.current = null;
+  function fail(message: string) {
+    setChecking(false);
+    setUi("error");
+    setErrMsg(message);
   }
 
   async function makeClip() {
@@ -489,13 +801,25 @@ export default function ShareClip(props: ShareClipProps) {
     const beforeBuffer = beforeBufferRef.current;
     const afterBuffer = afterBufferRef.current;
     if (!beforeBuffer || !afterBuffer) {
-      setUi("error");
-      setErrMsg("Play the lesson once first, then try the clip again.");
+      fail("Play the lesson once first, then try the clip again.");
       return;
     }
+    // An earlier attempt that is still closing finishes first.
+    const previous = runRef.current;
+    if (previous) {
+      previous.abort("cancelled");
+      await previous.promise.catch(() => {});
+    }
+    const token = ++tokenRef.current;
+    const current = () => token === tokenRef.current;
     setUi("making");
     setErrMsg("");
     setProgress(0);
+    setMadeSec(0);
+    setAttempt(1);
+    setChecking(false);
+    setSoundNote(false);
+    setAttemptWhy([]);
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
@@ -507,15 +831,14 @@ export default function ShareClip(props: ShareClipProps) {
     const afterSpan = trimWordsSpan(afterWords, afterBuffer.duration);
     const built = buildClipTimeline(beforeSpan, afterSpan);
     if (!built || built.tooLong) {
-      setUi("error");
-      setErrMsg(
+      fail(
         "These recordings together are longer than the 30-second clip. Say shorter instructions and try again, or screen-record instead.",
       );
       return;
     }
     const timeline = built as unknown as ClipTimeline;
+    setTotalSec(timeline.total);
 
-    let recorder: MediaRecorder | null = null;
     try {
       // The page's own font, loaded before the first frame is drawn.
       try {
@@ -527,187 +850,131 @@ export default function ShareClip(props: ShareClipProps) {
       } catch {
         // system-ui fallback still draws
       }
-
       const canvas = document.createElement("canvas");
       canvas.width = CLIP_W;
       canvas.height = CLIP_H;
       const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("canvas");
-
+      if (!ctx) throw new ClipError("failed");
       const data: DrawData = {
         total: timeline.total,
         beats: timeline.beats,
-        before: layoutSentence(
-          ctx,
-          beforeWords,
-          beforeLost,
-          timeline.beats[0].offset ?? 0,
-        ),
-        after: layoutSentence(
-          ctx,
-          afterWords,
-          afterLost,
-          timeline.beats[2].offset ?? 0,
-        ),
+        before: layoutSentence(ctx, beforeWords, beforeLost, timeline.beats[0].offset ?? 0),
+        after: layoutSentence(ctx, afterWords, afterLost, timeline.beats[2].offset ?? 0),
         suggestion,
         levelName: levelName.toUpperCase(),
       };
-
-      const audio = ensureCtx();
-      if (audio.state === "suspended") {
-        try {
-          await Promise.race([
-            audio.resume(),
-            new Promise((resolve) => setTimeout(resolve, 300)),
-          ]);
-        } catch {
-          // fall through to the check below
-        }
-      }
-      if (audio.state !== "running") {
-        throw new Error("audio-locked");
-      }
-
-      const dest = audio.createMediaStreamDestination();
-      destRef.current = dest;
-      const videoStream = canvas.captureStream(30);
-      videoTracksRef.current = videoStream.getVideoTracks();
-      const stream = new MediaStream([
-        ...videoTracksRef.current,
-        ...dest.stream.getAudioTracks(),
-      ]);
       const picked = pickMime();
-      if (!picked) throw new Error("no-mime");
-      const chunks: Blob[] = [];
-      recorder = new MediaRecorder(stream, {
-        mimeType: picked.mime,
-        videoBitsPerSecond: 5_000_000,
-        audioBitsPerSecond: 128_000,
-      });
-      recorderRef.current = recorder;
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
+      if (!picked) throw new ClipError("no-mime");
 
-      const token = ++tokenRef.current;
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
+      // Two tries: a clip that fails its check is made again once, by itself.
+      for (let n = 1; n <= 2; n++) {
+        if (!current()) return;
+        setAttempt(n);
+        setChecking(false);
+        setProgress(0);
+        setMadeSec(0);
+        if (document.hidden) throw new ClipError("hidden");
+        // The first try uses the page's own sound. A retry gets a fresh
+        // AudioContext of its own (closed afterwards): after a stop or an
+        // interruption the page's context can keep feeding the recorder badly
+        // even once its clock runs again.
+        const { audio, release } = await clipAudio(n, ensureCtx);
         try {
-          recorder?.stop();
-        } catch {
-          // already stopped
-        }
-      };
-      recorder.onstop = () => {
-        cleanupRecording();
-        if (token !== tokenRef.current) return; // cancelled: discard quietly
-        const blob = new Blob(chunks, { type: picked.mime });
-        if (blob.size < 2000) {
-          setUi("error");
-          setErrMsg(
-            "The clip came out empty. Please try again — nothing was shared.",
+          if (audio.state !== "running") throw new ClipError("audio-locked");
+          if (!(await steadyClock(audio))) {
+            if (!current()) return;
+            setAttemptWhy((w) => [...w, "clock-not-steady"]);
+            continue;
+          }
+          if (!current()) return;
+
+          const run = recordClip({
+            audio,
+            canvas,
+            ctx,
+            data,
+            timeline,
+            beforeBuffer,
+            afterBuffer,
+            picked,
+            onProgress: (t) => {
+              if (!current()) return;
+              setProgress(t / timeline.total);
+              setMadeSec(t);
+            },
+          });
+          runRef.current = run;
+          let blob: Blob;
+          try {
+            blob = await run.promise;
+          } catch (err) {
+            if (runRef.current === run) runRef.current = null;
+            const reason = err instanceof ClipError ? err.reason : "failed";
+            if (reason === "hidden" || reason === "cancelled") throw err;
+            setAttemptWhy((w) => [...w, reason]);
+            continue; // stalled or broken: make it again
+          }
+          if (runRef.current === run) runRef.current = null;
+          if (!current()) return;
+
+          setChecking(true);
+          const check: ClipCheck =
+            blob.size < 2000 ? { ok: false, why: "empty" } : await checkClip(blob, timeline, picked.format);
+          if (!current()) return;
+          setChecking(false);
+          if (!check.ok) {
+            setAttemptWhy((w) => [...w, check.why]);
+            continue;
+          }
+
+          const url = URL.createObjectURL(blob);
+          urlRef.current = url;
+          blobRef.current = blob;
+          setClipUrl(url);
+          setFormat(picked.format);
+          setSoundNote(!check.soundChecked);
+          setCanShare(
+            typeof navigator.share === "function" &&
+              typeof navigator.canShare === "function" &&
+              navigator.canShare({
+                files: [
+                  new File([blob], `half-heard-clip.${picked.format}`, {
+                    type: picked.mime.split(";")[0],
+                  }),
+                ],
+              }),
           );
+          setUi("ready");
           return;
+        } finally {
+          release();
         }
-        const url = URL.createObjectURL(blob);
-        urlRef.current = url;
-        blobRef.current = blob;
-        setClipUrl(url);
-        setFormat(picked.format);
-        setCanShare(
-          typeof navigator.share === "function" &&
-            typeof navigator.canShare === "function" &&
-            navigator.canShare({
-              files: [
-                new File([blob], `half-heard-clip.${picked.format}`, {
-                  type: picked.mime.split(";")[0],
-                }),
-              ],
-            }),
-        );
-        setUi("ready");
-      };
-
-      // First frame before recording starts, so the video never opens blank.
-      drawFrame(ctx, 0, data);
-      recorder.start(500);
-      const t0 = audio.currentTime + 0.25;
-      for (const beat of timeline.beats) {
-        if (beat.kind !== "before" && beat.kind !== "after") continue;
-        const src = audio.createBufferSource();
-        src.buffer = beat.kind === "before" ? beforeBuffer : afterBuffer;
-        src.connect(dest);
-        src.start(t0 + beat.start, beat.offset ?? 0, beat.duration);
-        sourcesRef.current.push(src);
       }
-      // A looping buffer of pure silence keeps the audio track producing
-      // frames through the text beats and the end card, so the exported
-      // file's audio stream runs to the very end instead of stopping after
-      // the last spoken beat.
-      const keepAlive = audio.createBufferSource();
-      keepAlive.buffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-      keepAlive.loop = true;
-      keepAlive.connect(dest);
-      keepAlive.start(t0);
-      keepAlive.stop(t0 + timeline.total + 0.1);
-      sourcesRef.current.push(keepAlive);
-      setTotalSec(timeline.total);
-      setMadeSec(0);
-
-      const tick = () => {
-        if (token !== tokenRef.current) return;
-        const t = audio.currentTime - t0;
-        if (t >= timeline.total + 0.05) {
-          finish();
-          return;
-        }
-        drawFrame(ctx, Math.max(0, t), data);
-        setProgress(Math.max(0, Math.min(1, t / timeline.total)));
-        setMadeSec(Math.max(0, Math.min(timeline.total, t)));
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
-      // Safety net: if the tab is hidden the animation loop pauses, but the
-      // recorder still has to stop on time.
-      timerRef.current = setTimeout(
-        () => finish(),
-        (timeline.total + 0.3) * 1000 + 250,
-      );
+      if (current()) fail(CLIP_MESSAGES.failedTwice);
     } catch (err) {
+      if (!current()) return;
       tokenRef.current++;
-      cleanupRecording();
-      try {
-        recorder?.stop();
-      } catch {
-        // already stopped
-      }
-      recorderRef.current = null;
-      setUi("error");
-      setErrMsg(
-        err instanceof Error && err.message === "audio-locked"
-          ? "Sound isn't available right now. Tap Play once on the page, then try the clip again."
-          : err instanceof Error && err.message === "no-mime"
-            ? "This browser can't record video clips. You can still screen-record the page instead."
-            : "The clip couldn't be made in this browser. Your lesson is still here — try again, or screen-record instead.",
+      runRef.current?.abort("cancelled");
+      runRef.current = null;
+      const reason = err instanceof ClipError ? err.reason : "failed";
+      if (reason === "cancelled") return;
+      fail(
+        reason === "hidden"
+          ? CLIP_MESSAGES.hidden
+          : reason === "audio-locked"
+            ? "Sound isn't available right now. Tap Play once on the page, then try the clip again."
+            : reason === "no-mime"
+              ? "This browser can't record video clips. You can still screen-record the page instead."
+              : "The clip couldn't be made in this browser. Your lesson is still here — try again, or screen-record instead.",
       );
     }
   }
 
   function cancel() {
     tokenRef.current++;
-    cleanupRecording();
-    const rec = recorderRef.current;
-    if (rec) {
-      rec.onstop = null;
-      try {
-        rec.stop();
-      } catch {
-        // already stopped
-      }
-    }
-    recorderRef.current = null;
+    runRef.current?.abort("cancelled");
+    runRef.current = null;
+    setChecking(false);
     setUi("panel");
   }
 
@@ -759,9 +1026,11 @@ export default function ShareClip(props: ShareClipProps) {
 
   if (ui === "making") {
     return (
-      <div className="share-block" role="status">
+      <div className="share-block" role="status" data-clip-attempts={attemptWhy.join(" | ")}>
         <p className="working-text">
-          Making the clip… {madeSec.toFixed(1)}s of {totalSec.toFixed(1)}s
+          {checking
+            ? "Checking the clip…"
+            : `${attempt > 1 ? "Making the clip again" : "Making the clip"}… ${madeSec.toFixed(1)}s of ${totalSec.toFixed(1)}s`}
         </p>
         <div className="meter" role="img" aria-label="Clip progress">
           <div
@@ -781,7 +1050,7 @@ export default function ShareClip(props: ShareClipProps) {
 
   if (ui === "error") {
     return (
-      <div className="share-block">
+      <div className="share-block" data-clip-attempts={attemptWhy.join(" | ")}>
         <div className="message" role="alert">
           <p>{errMsg}</p>
           <p>
@@ -803,9 +1072,10 @@ export default function ShareClip(props: ShareClipProps) {
 
   // ui === "ready": watch it first, then download or share.
   return (
-    <div className="share-block">
+    <div className="share-block" data-clip-attempts={attemptWhy.join(" | ")}>
       <p className="label">Watch it first</p>
       <video className="clip-preview" controls playsInline src={clipUrl ?? undefined} />
+      {soundNote && <p className="small sound-note">{CLIP_MESSAGES.checkSound}</p>}
       {format === "webm" && (
         <p className="small">
           This browser can&rsquo;t make MP4s, so the clip is a WebM file. X

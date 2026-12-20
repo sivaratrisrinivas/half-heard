@@ -9,7 +9,7 @@ Work happens one ticket at a time, from `docs/tickets/`. Decisions below were ag
 
 | | |
 |---|---|
-| Event | Fireworks Ultra-fast Buildathon, Indie track. Open-weight models apply to the coding agent (via Nexus) and to Fix it, not to speech to text — Srinivas is checking this with the organisers (16 Dec 2026), so the speech-to-text code stays in one file that is easy to swap |
+| Event | Fireworks Ultra-fast Buildathon, Indie track. Open-weight models apply to the coding agent (via Nexus) and to Make it simpler, not to speech to text — Srinivas is checking this with the organisers (16 Dec 2026), so the speech-to-text code stays in one file that is easy to swap |
 | Deadline | Monday 21 Dec 2026, 10:29 AM IST. We submit by Sunday 20 Dec 2026, 10 PM IST. Judging is listed for 21 Dec 2026, 18:30 UTC |
 | Feature freeze | Saturday 19 Dec, 6 PM IST |
 | Model option | Open only, requested and under review. Closed models are at about 0.16% of Nexus usage and must stay under 10% |
@@ -29,12 +29,12 @@ A web page. A new English teacher records one instruction. The page plays their 
 This is the whole product. Anything that does not serve it is out of scope.
 
 1. The first screen says "Hear which words your students may miss." and "Say one instruction. We'll muffle the words a beginner may not know." A green panel shows the scissors sentence with its hard words slowly blurring. One button, **Record**, and a small link, **Hear an example**.
-2. The teacher taps Record (sound movement and time left on screen), says: "Could you grab the scissors from the drawer and cut along the dotted line?", then taps **Stop**.
+2. The teacher taps Record (sound movement and time left on screen), says: "Could you grab the scissors from the drawer and cut along the dotted line?", then taps **Stop**. While it is turned into text, the green panel shows soft pulsing lines where the sentence will appear, with "Turning your recording into text…" (still lines under reduced motion).
 3. The muffled Beginner version plays by itself (if the browser blocks autoplay, one **Play** button appears). The sentence sits in the green panel and grab, scissors, drawer and dotted blur in time with the audio. The page says "A beginner may miss 4 words."
 4. The small **Beginner** link opens the levels. **Elementary**: "scissors" and "drawer" come back. **Intermediate**: everything comes back. Tapping a word opens its options (correct it, "This is a name", "My class knows this").
-5. Back at Beginner they press **Make it simpler**. It shows "Take the scissors. Cut on this line." with the hint "Hold up the scissors." right beside "scissors". Small links: **Another idea**, **Write my own**.
+5. Back at Beginner they press **Make it simpler**. It shows "Take the scissors. Cut on this line." with the hint "Hold up the scissors." right beside "scissors". Small links: **Another idea**, **Write my own**. If no simpler sentence comes back, the page says "We couldn't find a simpler sentence right now. Try again, or write your own." with a **Try again** link and the box to write their own. The page never says "Fix it".
 6. They press **Say it yourself**, record the new sentence in their own voice and hear it as a beginner. The words muffled are the ones they actually said, even if they differ from the suggestion.
-7. **Compare** shows the drop ("4 words to 1") largest, then Before and Now with the missed words for each. They press **Share clip** and get a short before-and-after clip. Small links: **Play both** and, for live recordings, **Say it again** and **Change level** (Start again is in the header).
+7. **Compare** shows the drop largest, with the real numbers: "From 4 missed words to 1" ("From 1 missed word to 0"; "Still 2 missed words" if nothing changed; "Up from 1 missed word to 3" if more are missed; "No missed words, before or now"). Then Before and Now with the missed words for each. They press **Share clip** and get a short before-and-after clip, checked before it is shown under "Watch it first" (see Share clip). Small links: **Play both** and, for live recordings, **Say it again** and **Change level** (Start again is in the header).
 8. If no words are lost, the page says "Nice and clear!" with one button, **Try another**. Errors stay on the screen where they happened, with one main button for the next step.
 
 ## Why
@@ -66,7 +66,7 @@ record -> speech to text and word timings (ElevenLabs Scribe v3) -> widen each l
 | Job | Use | Notes |
 |---|---|---|
 | Speech to text and word timings | ElevenLabs Scribe `scribe_v3` | Word timestamps come from the same call (`timestamps_granularity: word`). Chosen by the ticket 02 test on 16 Dec 2026: 9/10 sentences exactly right, vs Groq turbo 5/10 and Deepgram 5/10. Costs 330 ElevenLabs credits per minute. The call lives in one file, `app/api/transcribe/route.ts`, so the service is easy to swap. Fallback if the organisers read the rules differently: Groq `whisper-large-v3-turbo` |
-| Fix it | Fireworks `auto` (open models only) | Platform API at `https://api.fireworks.ai/inference/v1`. Day-one check (16 Dec 2026): `deepseek-v4p1-flash-1214` returns 403 on the Nexus plan, so the app uses `auto`. `auto` answered with model `deepseek-v4p1-flash-1214-ultrafast`; log which model answers. Backup model: `glm-5p3-flash` |
+| Make it simpler | Fireworks `auto` (open models only) | Platform API at `https://api.fireworks.ai/inference/v1`. Day-one check (16 Dec 2026): `deepseek-v4p1-flash-1214` returns 403 on the Nexus plan, so the app uses `auto`. `auto` answered with model `deepseek-v4p1-flash-1214-ultrafast`; log which model answers. Backup model: `glm-5p3-flash` |
 | Word levels | CEFR-J Vocabulary Profile 1.5 | https://github.com/openlanguageprofiles/olp-en-cefrj |
 | Voice | none | The user's own recording, muffled in the browser with Web Audio. No ElevenLabs, no voice cloning |
 
@@ -81,7 +81,7 @@ API keys stay on the server (Vercel environment). Never send them to the browser
 - Names and numbers are never lost. A word at the start of a sentence that is in neither the CEFR-J list nor the English word list (SCOWL, lowercase words only, loaded on demand) is treated as a name ("Srinivas is late to class"). A word missing from CEFR-J that is a normal English word (worksheet, skim, jot, swap, erase) still counts as lost. The teacher can also tap any word and choose "This is a name" to mark it as a name (never lost at any level); tapping again offers "Not a name".
 - A word missing from the list counts as lost. The allow-list holds only modern words that beginners now know but the CEFR-J 1.5 list (built for 2018 course books) marks as hard or omits, shown wrong by the ticket 03 test run (16 Dec 2026): **laptop** (B2 in the list), **app** (missing), **website** (A2), **online** (A2), **wifi** (missing). Their plurals resolve through base forms. email, internet and okay are already A1 in the list, so they are not on it. Add a word only if a real test shows that marking it lost is clearly wrong.
 - **Known gap:** knowing "hand" and "in" does not mean knowing "hand in". Do not try to solve this now. Say so in Limits.
-- **Teacher override:** the teacher can tap a lost word and choose "My class knows this". That unmuffles and unblurs the word right away, updates the count, and covers its other forms (cut, cutting). It is easy to undo, remembered in this browser only (localStorage), mentioned in the privacy note, and Fix it and the "after" result treat the word as known. Saved examples always start in their original state.
+- **Teacher override:** the teacher can tap a lost word and choose "My class knows this". That unmuffles and unblurs the word right away, updates the count, and covers its other forms (cut, cutting). It is easy to undo, remembered in this browser only (localStorage), mentioned in the privacy note, and Make it simpler and the "after" result treat the word as known. Saved examples always start in their original state.
 
 Checked results, to use as test cases (these sentences are code test cases, not the saved examples):
 
@@ -108,7 +108,7 @@ Checked results, to use as test cases (these sentences are code test cases, not 
 - Otherwise muffle that level's lost words in the browser. Switching levels is instant and never replays stale audio.
 - Lost words blur in time with the audio, using the word timings.
 
-### Fix it
+### Make it simpler
 
 1. The model writes a simpler sentence with the same meaning.
 2. Code checks every word against the chosen level.
@@ -122,7 +122,7 @@ The model suggests and the word list decides. Never show a fix as "clear" if the
 
 - The recording goes to our server and to ElevenLabs (Scribe) only for transcription. Audio lives in server memory for one request only. Never written to disk by us, never logged, no database. Transcripts are never logged. ElevenLabs does not publish a fixed deletion time for speech-to-text audio, and zero-retention mode is enterprise-only (checked 16 Dec 2026) — so the privacy note must say only "recordings go to ElevenLabs to be turned into text", nothing more.
 - Session state: the live-session count lives in localStorage (two live sessions per browser).
-- Simple per-visitor limits on ElevenLabs and Fireworks calls (transcriptions and Fix-it requests).
+- Simple per-visitor limits on ElevenLabs and Fireworks calls (transcriptions and simpler-sentence requests).
 - Recording caps at 15 seconds, with a gentle "keep it to one instruction" note.
 - Saved examples: two journeys behind "Hear an example" (scissors first, the sentence shown on the first screen; stomach ache second, from the first example's Compare screen with "Another example"), pre-recorded and pre-muffled at Beginner ahead of time, no microphone or API calls, labeled as saved examples. Each walks hear it → fix it → compare and skips the recording step. Every fixed version passes the same word-level check or shows a hint.
   1. "Srinivas is late to class because he has a stomach ache. He needs to go to the clinic and get a tablet." → "Srinivas is late to class because his stomach hurts. He needs to see the doctor and get medicine." (hint: point to your stomach)
@@ -131,6 +131,8 @@ The model suggests and the word list decides. Never show a fix as "clear" if the
 ### Share clip
 
 Three beats: the original sentence, the beginner version (muffled), the fixed version — about 20 seconds, as an MP4 video with the sentence on screen and the blur in time with the audio. If MP4 export is not working within 3 hours, stop; Srinivas screen-records clips for X instead.
+
+Never offer a cut-off or silent clip. Before "Watch it first", the browser checks the finished clip ("Checking the clip…"): its length is within 1 second of the plan, the picture is 1080x1920, and its sound decodes and is not silent during the before and after parts. While recording, it stops the attempt if the sound clock stops (the cause of a 6-second clip with no sound, 19 Dec 2026). A clip that fails is made again once, by itself ("Making the clip again…"). If it fails twice: "The clip didn't come out right. Keep this tab open and try again." If the browser can't decode its own clip but the length is right, the clip is shown with "Please check the sound before you share." If the tab is hidden while the clip is made, it stops: "The clip stopped because this tab was hidden. Keep this tab open and on screen, then try again."
 
 ## Not building
 

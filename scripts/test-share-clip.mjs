@@ -15,6 +15,9 @@
 //   - a muffled word really has almost no energy above 500 Hz while a clear
 //     word in the same beat does (the muffle is in the file)
 //   - Cancel stops the export and leaves Compare on screen untouched
+// Part 3 injects faults (cut-off, silent, audio clock stopped, hidden tab,
+// undecodable audio) and checks the page never offers a bad clip, makes it
+// again once by itself, and says what to do after two failures.
 // Sample clips are saved in .voice-test/share-clip-samples/ (git-ignored).
 // The exported MP4 is fragmented with no seek index: every decode below
 // reads from the start (ffmpeg -ss input seeking on it is inaccurate).
@@ -372,7 +375,18 @@ try {
     await page.getByRole("button", { name: "Make the clip" }).click();
     await page.getByText(/Making the clip…/).waitFor({ timeout: 5000 });
     ok(`${label}: progress is shown while making`, true);
-    await page.locator("video.clip-preview").waitFor({ state: "visible", timeout: 90000 });
+    // Two tries of a 26 s clip plus checks can take over a minute.
+    const shown = await page
+      .locator("video.clip-preview")
+      .waitFor({ state: "visible", timeout: 150000 })
+      .then(() => true)
+      .catch(() => false);
+    const state = await page.evaluate(() => {
+      const b = document.querySelector(".share-block");
+      return { attempts: b?.getAttribute("data-clip-attempts") ?? "", text: b?.textContent?.slice(0, 200) ?? "" };
+    });
+    console.log(`  info ${label} attempts: ${JSON.stringify(state.attempts)}`);
+    if (!shown) throw new Error(`${label}: no preview. Page shows: ${JSON.stringify(state)}`);
     ok(`${label}: preview video shown before download`, true);
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 15000 }),
@@ -590,6 +604,182 @@ try {
         path.join(OUT, `${c.label}-${tag}.png`),
       ]);
     }
+  }
+
+  // --- Part 3: the clip is checked in the browser before it is offered.
+  // Faults are injected per recording attempt (attempt 1, attempt 2):
+  //   cutoff  — the recorder stops after 2 s (a cut-off clip)
+  //   silent  — every sound reaching the clip is multiplied by zero
+  //   stall   — the page's AudioContext is suspended as recording starts
+  //             (the audio clock stops: the cause of the 6 s, no-audio file)
+  //   hidden  — the tab reports hidden 1.5 s in
+  // plus "undecodable": the browser can't decode its own clip's audio.
+  console.log("Part 3: clip check, automatic retry, hidden tab");
+  const faultScript = (cfg) => {
+    window.__starts = 0;
+    window.__ctxs = [];
+    const AC = window.AudioContext;
+    window.AudioContext = class extends AC {
+      constructor(...a) {
+        super(...a);
+        window.__ctxs.push(this);
+      }
+    };
+    const fault = () => cfg.faults[window.__starts - 1];
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (...a) {
+      window.__starts++;
+      const f = fault();
+      const r = start.apply(this, a);
+      if (f === "cutoff") setTimeout(() => this.state !== "inactive" && this.stop(), 2000);
+      if (f === "stall") window.__ctxs.forEach((c) => c.suspend());
+      if (f === "hidden")
+        setTimeout(() => {
+          window.__hidden = true;
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, 1500);
+      return r;
+    };
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (target, ...rest) {
+      if (fault() === "silent" && target instanceof MediaStreamAudioDestinationNode) {
+        const g = this.context.createGain();
+        g.gain.value = 0;
+        connect.call(g, target);
+        return connect.call(this, g, ...rest);
+      }
+      return connect.call(this, target, ...rest);
+    };
+    Object.defineProperty(Document.prototype, "hidden", {
+      get: () => window.__hidden === true,
+      configurable: true,
+    });
+    if (cfg.undecodable) {
+      OfflineAudioContext.prototype.decodeAudioData = () =>
+        Promise.reject(new DOMException("fake", "EncodingError"));
+    }
+  };
+
+  async function faultRun(name, cfg) {
+    const fctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 1000 } });
+    const fp = await fctx.newPage();
+    const errs = [];
+    fp.on("pageerror", (e) => errs.push(String(e)));
+    await fp.addInitScript(faultScript, cfg);
+    await fp.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
+    await fp.waitForTimeout(700);
+    await fp.getByRole("button", { name: "Hear an example" }).click();
+    // On a busy machine the audio can take over 400 ms to start; the page
+    // then shows Play (its fallback for a blocked start). Tap it, as a user would.
+    const simpler = fp.getByRole("button", { name: "Make it simpler" });
+    const play = fp.getByRole("button", { name: "Play", exact: true });
+    await simpler.or(play).first().waitFor({ timeout: 60000 });
+    if (await play.isVisible()) await play.click();
+    await simpler.click({ timeout: 60000 });
+    await fp.getByRole("button", { name: "Hear the new version" }).click({ timeout: 15000 });
+    await fp.getByRole("button", { name: "Share clip" }).click({ timeout: 15000 });
+    await fp.getByRole("button", { name: "Make the clip" }).click();
+    let sawRetry = false;
+    const watch = setInterval(async () => {
+      try {
+        if (await fp.getByText(/Making the clip again/).count()) sawRetry = true;
+      } catch {
+        // page closed
+      }
+    }, 250);
+    await fp.waitForFunction(
+      () => document.querySelector("video.clip-preview") || document.querySelector(".share-block .message"),
+      null,
+      { timeout: 120000 },
+    );
+    clearInterval(watch);
+    const r = await fp.evaluate(() => ({
+      starts: window.__starts,
+      preview: !!document.querySelector("video.clip-preview"),
+      download: !!document.querySelector("a.primary[download]"),
+      message: document.querySelector(".share-block .message")?.textContent ?? "",
+      soundNote: document.querySelector(".sound-note")?.textContent ?? "",
+    }));
+    let file = null;
+    if (r.download) {
+      const [dl] = await Promise.all([fp.waitForEvent("download"), fp.locator("a.primary[download]").click()]);
+      file = path.join(OUT, `fault-${name}${path.extname(dl.suggestedFilename())}`);
+      await dl.saveAs(file);
+    }
+    await fctx.close();
+    console.log(`  info ${name}: ${JSON.stringify({ ...r, sawRetry })}`);
+    return { ...r, sawRetry, file, errs };
+  }
+
+  const probeFile = (file) => {
+    const pr = JSON.parse(
+      execFileSync("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", file], {
+        encoding: "utf8",
+      }),
+    );
+    return {
+      dur: Number(pr.format.duration),
+      audio: pr.streams.some((x) => x.codec_type === "audio"),
+    };
+  };
+  const FAILED_TWICE = "The clip didn't come out right. Keep this tab open and try again.";
+  const neverOffered = (r) => !r.preview && !r.download;
+
+  {
+    const r = await faultRun("cutoff-twice", { faults: ["cutoff", "cutoff"] });
+    ok("cut-off clip: made again once, by itself", r.starts === 2 && r.sawRetry, `starts ${r.starts}`);
+    ok("cut-off clip: never offered", neverOffered(r));
+    ok("cut-off clip: says to keep the tab open and try again", r.message.includes(FAILED_TWICE), r.message);
+  }
+  {
+    const r = await faultRun("silent-twice", { faults: ["silent", "silent"] });
+    ok("silent clip: made again once, by itself", r.starts === 2, `starts ${r.starts}`);
+    ok("silent clip: never offered", neverOffered(r));
+    ok("silent clip: says to keep the tab open and try again", r.message.includes(FAILED_TWICE), r.message);
+  }
+  {
+    const r = await faultRun("fail-then-ok", { faults: ["cutoff"] });
+    ok("one failure then success: second try offered", r.starts === 2 && r.preview && r.download, JSON.stringify(r));
+    ok("one failure then success: no sound note", r.soundNote === "");
+    const pf = r.file && probeFile(r.file);
+    ok(
+      "one failure then success: offered file is full length with sound",
+      !!pf && pf.audio && Math.abs(pf.dur - tlScissors.total) <= 1.5,
+      JSON.stringify(pf),
+    );
+  }
+  {
+    const r = await faultRun("two-failures", { faults: ["stall", "silent"] });
+    ok("two failures (clock stops, then silent): tried exactly twice", r.starts === 2, `starts ${r.starts}`);
+    ok("two failures: never offered", neverOffered(r));
+    ok("two failures: says to keep the tab open and try again", r.message.includes(FAILED_TWICE), r.message);
+    ok("two failures: Try again is there", /Try again/.test(r.message));
+  }
+  {
+    const r = await faultRun("stall-then-ok", { faults: ["stall"] });
+    ok("audio clock stops: caught, made again, offered", r.starts === 2 && r.preview, JSON.stringify(r));
+    const pf = r.file && probeFile(r.file);
+    ok(
+      "audio clock stops: offered file is full length with sound",
+      !!pf && pf.audio && Math.abs(pf.dur - tlScissors.total) <= 1.5,
+      JSON.stringify(pf),
+    );
+  }
+  {
+    const r = await faultRun("hidden", { faults: ["hidden"] });
+    ok("hidden tab: stops, no retry", r.starts === 1, `starts ${r.starts}`);
+    ok("hidden tab: never offered", neverOffered(r));
+    ok("hidden tab: says why", /this tab was hidden/.test(r.message), r.message);
+  }
+  {
+    const r = await faultRun("undecodable", { faults: [], undecodable: true });
+    ok("can't decode own clip, length right: offered once", r.starts === 1 && r.preview, JSON.stringify(r));
+    ok("can't decode own clip: asks to check the sound", r.soundNote === "Please check the sound before you share.", r.soundNote);
+  }
+  {
+    const r = await faultRun("clean", { faults: [] });
+    ok("clean export: offered on the first try, no note", r.starts === 1 && r.preview && r.soundNote === "", JSON.stringify(r));
+    ok("fault runs: no page errors", r.errs.length === 0, r.errs.join(" | "));
   }
 
   ok("no ElevenLabs or Fireworks API calls were made", apiCalls.length === 0, apiCalls.join(","));
