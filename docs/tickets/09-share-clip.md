@@ -37,6 +37,10 @@ The clip plays on X and on a phone.
 - Approved: X accepted the MP4, both sample clips were watched, and all 10 full live runs passed.
 - Still untested: real iPhone Safari (recording, export, playback).
 
+## Known limit (20 Dec 2026)
+
+- On a busy machine, the automatic second try may not start. The teacher sees "The clip didn't come out right. Keep this tab open and try again." and is asked to try again. No broken clip is offered. Seen once in the `test-share-clip` run on `main` before submission (silent clip twice: 81 passed, 1 failed, "made again once" counted 1 recording); the five runs before it on `redesign` passed 82/82.
+
 ## Out of scope
 
 Dog mode (not doing), phrases (not doing), editing tools, other aspect ratios.
